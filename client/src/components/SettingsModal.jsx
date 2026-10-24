@@ -18,6 +18,7 @@ import {
   Palette
 } from 'lucide-react';
 import { useDialog } from '../context/DialogContext';
+import FilamentColorPicker from './FilamentColorPicker';
 
 export default function SettingsModal({ 
   isOpen, 
@@ -402,8 +403,8 @@ export default function SettingsModal({
                     Abbrechen
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs items-end">
+                  <div className="sm:col-span-2">
                     <label className="block text-[11px] text-slate-300 mb-1">Name (z.B. PA-CF, SILK)</label>
                     <input
                       type="text"
@@ -412,6 +413,14 @@ export default function SettingsModal({
                       value={newMatName}
                       onChange={(e) => setNewMatName(e.target.value)}
                       className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-slate-100 text-xs uppercase focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1">Farbe</label>
+                    <FilamentColorPicker
+                      compact
+                      value={newMatColor}
+                      onChange={setNewMatColor}
                     />
                   </div>
                   <div>
@@ -436,12 +445,12 @@ export default function SettingsModal({
                       className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-slate-100 text-xs focus:outline-none focus:border-cyan-500"
                     />
                   </div>
-                  <div className="flex items-end">
+                  <div className="sm:col-span-5 flex justify-end">
                     <button
                       type="submit"
-                      className="w-full py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs transition"
+                      className="px-5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs transition shadow-sm"
                     >
-                      Hinzufügen
+                      Material hinzufügen
                     </button>
                   </div>
                 </div>
@@ -459,9 +468,14 @@ export default function SettingsModal({
                   >
                     {/* Material Name & Visual Swatch */}
                     <div className="flex items-center gap-3 min-w-[140px]">
-                      <span 
-                        className="w-4 h-4 rounded-full ring-2 ring-slate-700 shadow-sm shrink-0" 
-                        style={{ backgroundColor: mat.color || '#38bdf8' }}
+                      <FilamentColorPicker
+                        compact
+                        value={mat.color || '#38bdf8'}
+                        onChange={(newColor) => {
+                          const updated = [...settings.materials];
+                          updated[idx] = { ...updated[idx], color: newColor };
+                          setSettings({ ...settings, materials: updated });
+                        }}
                       />
                       <div>
                         <span className="font-bold text-white text-sm tracking-wide">

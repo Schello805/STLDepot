@@ -12,6 +12,7 @@ import {
   Palette
 } from 'lucide-react';
 import { useDialog } from '../context/DialogContext';
+import FilamentColorPicker from './FilamentColorPicker';
 
 export default function EditModal({ model, onClose, onUpdated }) {
   const { confirm, alert } = useDialog();
@@ -420,25 +421,11 @@ export default function EditModal({ model, onClose, onUpdated }) {
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                Filament-Farbe
-              </label>
-              <div className="flex items-center gap-3">
-                <input
-                  type="color"
-                  value={filamentColor}
-                  onChange={(e) => setFilamentColor(e.target.value)}
-                  className="w-10 h-10 rounded-xl cursor-pointer bg-transparent border-0"
-                />
-                <input
-                  type="text"
-                  value={filamentColor}
-                  onChange={(e) => setFilamentColor(e.target.value)}
-                  className="flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 font-mono uppercase"
-                />
-              </div>
-            </div>
+            <FilamentColorPicker
+              label="Filament-Farbe"
+              value={filamentColor}
+              onChange={setFilamentColor}
+            />
 
             {/* Multicolor Purge Waste Toggle */}
             <div className="sm:col-span-2 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">

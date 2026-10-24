@@ -35,6 +35,7 @@ import {
 import { formatTitleFromFilename } from '../utils/formatUtils';
 import { readDroppedFiles } from '../utils/dropFiles';
 import confetti from 'canvas-confetti';
+import FilamentColorPicker from './FilamentColorPicker';
 
 export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [] }) {
   const [files, setFiles] = useState(initialFiles);
@@ -761,12 +762,10 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
                       <option key={fil} value={fil}>{fil}</option>
                     ))}
                   </select>
-                  <input
-                    type="color"
+                  <FilamentColorPicker
+                    compact
                     value={filamentColor}
-                    onChange={(e) => setFilamentColor(e.target.value)}
-                    className="w-10 h-9 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer p-0.5"
-                    title="Filament-Farbe wählen"
+                    onChange={setFilamentColor}
                   />
                 </div>
               </div>
@@ -1072,25 +1071,11 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
             </div>
 
             {/* Filament Color (Live re-render on change) */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                Vorschau-Farbe (Filament)
-              </label>
-              <div className="flex items-center gap-3">
-                <input
-                  type="color"
-                  value={filamentColor}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="w-10 h-10 rounded-xl cursor-pointer bg-transparent border-0"
-                />
-                <input
-                  type="text"
-                  value={filamentColor}
-                  onChange={(e) => handleColorChange(e.target.value)}
-                  className="flex-1 px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 font-mono uppercase"
-                />
-              </div>
-            </div>
+            <FilamentColorPicker
+              label="Vorschau-Farbe (Filament)"
+              value={filamentColor}
+              onChange={handleColorChange}
+            />
 
             {/* Multicolor Purge Waste Toggle */}
             <div className="sm:col-span-2 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
