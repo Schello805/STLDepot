@@ -28,7 +28,7 @@ import {
 import confetti from 'canvas-confetti';
 import { useDialog } from './context/DialogContext';
 import { formatTitleFromFilename } from './utils/formatUtils';
-import { readDroppedFiles } from './utils/dropFiles';
+import { appendUploadFiles, readDroppedFiles } from './utils/dropFiles';
 
 // Helper to auto-reload if dynamic chunk loading fails due to app update
 const safeLazy = (importFn) => lazy(async () => {
@@ -402,12 +402,10 @@ export default function App() {
           formData.append('description', item.isSubfolder 
             ? `Baugruppe aus Ordner "${item.name}" (${item.files.length} Teile)` 
             : `Einzelmodell aus "${folderName}"`);
-          for (const file of item.files) {
-            formData.append('files', file);
-          }
+          appendUploadFiles(formData, item.files);
         } else {
           formData.append('category', 'Deko & Haushalt');
-          formData.append('files', item.file);
+          appendUploadFiles(formData, [item.file]);
         }
 
         try {

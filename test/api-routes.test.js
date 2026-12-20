@@ -2,6 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
 import express from 'express';
+import { appendUploadFiles, readDroppedFiles } from '../client/src/utils/dropFiles.js';
 import modelsRouter from '../server/routes/models.js';
 import webImportRouter from '../server/routes/webImport.js';
 import systemRouter from '../server/routes/system.js';
@@ -46,6 +47,37 @@ describe('API Routes Integration & Security Suite', () => {
     assert.ok(data.stats);
     assert.ok(data.version);
     assert.ok(typeof data.stats.total_projects === 'number');
+  });
+
+  it('finds a dropped model by a fragment of its parent folder', async () => {
+    const directory = (name, children) => ({
+      name, isDirectory: true,
+      createReader() {
+        const batches = [children, []];
+        return { readEntries: resolve => resolve(batches.shift()) };
+      }
+    });
+    const entry = name => ({ isFile: true, file: resolve => resolve(new File(['solid test\nendsolid test'], name)) });
+    const root = directory('Knitty Krippenfiguren Grobstrickoptik', [directory('Figuren', [entry('Josef.stl')])]);
+    const files = await readDroppedFiles({
+      items: [entry('Baum.stl'), root].map(item => ({ kind: 'file', webkitGetAsEntry: () => item }))
+    });
+    const form = new FormData();
+    appendUploadFiles(form, files);
+    const result = await fetch(baseUrl + '/api/models/batch', { method: 'POST', body: form });
+    const { projects } = await result.json();
+    try {
+      assert.equal(projects.length, 2);
+      const response = await fetch(baseUrl + '/api/models?search=Krippe');
+      const { data } = await response.json();
+      assert.ok(!data.some(model => model.id === projects[0].id));
+      const found = data.find(model => model.id === projects[1].id);
+      assert.equal(found.files[0].source_folder, root.name + '/Figuren');
+    } finally {
+      for (const project of projects) {
+        await fetch(baseUrl + '/api/models/' + project.id, { method: 'DELETE' });
+      }
+    }
   });
 
   it('GET /api/models returns model list with count', async () => {

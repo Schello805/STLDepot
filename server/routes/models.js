@@ -28,6 +28,24 @@ const upload = multer({
   limits: { fileSize: 2000 * 1024 * 1024 } // 2 GB max batch size
 });
 
+// Optional metadata in multipart file order, never used as a filesystem path.
+function attachSourceFolders(req, res, next) {
+  if (typeof req.body.sourceFolders === 'string') {
+    let folders;
+    try {
+      folders = JSON.parse(req.body.sourceFolders);
+    } catch {
+      return next();
+    }
+    if (Array.isArray(folders) && folders.length === req.files?.length) {
+      req.files.forEach((file, i) => {
+        if (typeof folders[i] === 'string') file.sourceFolder = folders[i];
+      });
+    }
+  }
+  next();
+}
+
 // GET /api/models - List models with search, category, tag, and sort filters
 router.get('/', (req, res) => {
   try {
@@ -49,9 +67,11 @@ router.get('/', (req, res) => {
     const params = [];
 
     if (search) {
-      query += ` AND (p.title LIKE ? OR p.description LIKE ? OR p.notes LIKE ? OR t.name LIKE ?)`;
+      query += ` AND (p.title LIKE ? OR p.description LIKE ? OR p.notes LIKE ? OR t.name LIKE ?
+        OR EXISTS (SELECT 1 FROM project_files f WHERE f.project_id = p.id
+          AND (f.source_folder LIKE ? OR f.original_name LIKE ?)))`;
       const s = `%${search}%`;
-      params.push(s, s, s, s);
+      params.push(s, s, s, s, s, s);
     }
 
     if (category && category !== 'Alle') {
@@ -240,7 +260,7 @@ router.get('/:id', (req, res) => {
 });
 
 // POST /api/models - Create a new model project with uploaded files
-router.post('/', upload.array('files', 50), (req, res) => {
+router.post('/', upload.array('files', 50), attachSourceFolders, (req, res) => {
   try {
     const {
       title,
@@ -381,8 +401,8 @@ router.post('/', upload.array('files', 50), (req, res) => {
       if (req.files && req.files.length > 0) {
         const insertFile = db.prepare(`
           INSERT INTO project_files (
-            id, project_id, original_name, stored_name, file_path, file_size, file_type
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            id, project_id, original_name, stored_name, file_path, file_size, file_type, source_folder
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         for (const file of req.files) {
@@ -399,7 +419,8 @@ router.post('/', upload.array('files', 50), (req, res) => {
             file.filename,
             file.path,
             file.size,
-            fileType
+            fileType,
+            file.sourceFolder || ''
           );
         }
       }
@@ -466,8 +487,8 @@ router.post('/', upload.array('files', 50), (req, res) => {
     if (req.files && req.files.length > 0) {
       const insertFile = db.prepare(`
         INSERT INTO project_files (
-          id, project_id, original_name, stored_name, file_path, file_size, file_type
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          id, project_id, original_name, stored_name, file_path, file_size, file_type, source_folder
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       for (const file of req.files) {
@@ -484,7 +505,8 @@ router.post('/', upload.array('files', 50), (req, res) => {
           file.filename,
           file.path,
           file.size,
-          fileType
+          fileType,
+          file.sourceFolder || ''
         );
       }
     }
@@ -525,7 +547,7 @@ router.post('/', upload.array('files', 50), (req, res) => {
 });
 
 // POST /api/models/batch - Bulk upload dozens/hundreds of 3D models at once
-router.post('/batch', upload.array('files', 500), (req, res) => {
+router.post('/batch', upload.array('files', 500), attachSourceFolders, (req, res) => {
   try {
     const {
       category = 'Allgemein',
@@ -562,8 +584,8 @@ router.post('/batch', upload.array('files', 500), (req, res) => {
 
     const insertFile = db.prepare(`
       INSERT INTO project_files (
-        id, project_id, original_name, stored_name, file_path, file_size, file_type
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        id, project_id, original_name, stored_name, file_path, file_size, file_type, source_folder
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertTag = db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)');
@@ -622,7 +644,8 @@ router.post('/batch', upload.array('files', 500), (req, res) => {
           file.filename,
           file.path,
           file.size,
-          fileType
+          fileType,
+          file.sourceFolder || ''
         );
 
         // Tags

@@ -89,6 +89,10 @@ export function initDB() {
     CREATE INDEX IF NOT EXISTS idx_projects_category ON projects (category);
   `);
 
+  if (!db.prepare('PRAGMA table_info(project_files)').all().some(col => col.name === 'source_folder')) {
+    db.exec("ALTER TABLE project_files ADD COLUMN source_folder TEXT NOT NULL DEFAULT ''");
+  }
+
   // Ensure volume_cm3, weight_grams and is_multicolor columns exist on projects
   const projectCols = db.prepare("PRAGMA table_info(projects)").all().map(c => c.name);
   if (!projectCols.includes('volume_cm3')) {

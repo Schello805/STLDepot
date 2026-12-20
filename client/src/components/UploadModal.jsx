@@ -33,7 +33,7 @@ import {
   generateThumbnailSnapshot 
 } from '../utils/threeUtils';
 import { formatTitleFromFilename } from '../utils/formatUtils';
-import { readDroppedFiles } from '../utils/dropFiles';
+import { appendUploadFiles, readDroppedFiles } from '../utils/dropFiles';
 import confetti from 'canvas-confetti';
 import FilamentColorPicker from './FilamentColorPicker';
 
@@ -553,9 +553,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
           formData.append('is_multicolor', isMultiColor ? 1 : 0);
           formData.append('tags', JSON.stringify(tags));
 
-          for (const file of chunk) {
-            formData.append('files', file);
-          }
+          appendUploadFiles(formData, chunk);
 
           const res = await fetch('/api/models/batch', {
             method: 'POST',
@@ -605,9 +603,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
         formData.append('thumbnail_base64', thumbnailDataUrl);
       }
 
-      for (const file of files) {
-        formData.append('files', file);
-      }
+      appendUploadFiles(formData, files);
 
       setUploadProgress(60);
       const res = await fetch('/api/models', {
