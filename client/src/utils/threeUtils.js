@@ -105,13 +105,11 @@ function parseASCIISTL(data) {
 }
 
 export function hexToRgb(hex) {
-  if (!hex) return null;
-  let h = hex.trim().replace(/^#/, '');
-  if (h.length === 8) h = h.slice(0, 6);
-  if (h.length === 3) h = h.split('').map(c => c + c).join('');
-  const num = parseInt(h, 16);
-  if (isNaN(num)) return null;
-  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+  const norm = normalizeHexColor(hex);
+  if (!norm) return null;
+  // Use THREE.Color so sRGB hex colors are properly converted to Three.js linear working space
+  const c = new THREE.Color(norm);
+  return [c.r, c.g, c.b];
 }
 
 function normalizeHexColor(hex) {
@@ -311,7 +309,7 @@ export async function parse3MF(buffer, previewIndex = 0) {
     }
   }
 
-  // 3. Map component paths in 3dmodel.model to object extruders
+  // 3. Map component paths in 3dmodel.model to object & part extruders
   const mainModel = zip.file('3D/3dmodel.model');
   const compExtruders = {};
   if (mainModel) {
@@ -321,15 +319,22 @@ export async function parse3MF(buffer, previewIndex = 0) {
       for (const match of objMatches) {
         const rootObjId = match[1];
         const rootExtruder = objectExtruders[rootObjId];
-        if (rootExtruder) {
-          const compMatches = match[2].matchAll(/<component\s+[^>]*p:path=["']([^"']+)["'][^>]*objectid=["']([^"']+)["']/gi);
-          for (const c of compMatches) {
-            const compPath = c[1].replace(/^\//, '');
-            compExtruders[compPath + '#' + c[2]] = rootExtruder;
+        const compMatches = match[2].matchAll(/<component\b([^>]*)\/?>/gi);
+        for (const c of compMatches) {
+          const attrs = c[1] || '';
+          const pathMatch = attrs.match(/(?:p:)?path=["']([^"']+)["']/i);
+          const idMatch = attrs.match(/objectid=["']([^"']+)["']/i);
+          if (idMatch) {
+            const compObjId = idMatch[1];
+            const resolvedExt = partExtruders[compObjId] || rootExtruder;
+            if (resolvedExt) {
+              const compPath = pathMatch ? pathMatch[1].replace(/^\//, '') : '3D/3dmodel.model';
+              compExtruders[compPath + '#' + compObjId] = resolvedExt;
+            }
           }
         }
       }
-    } catch (e) {}
+    } catch {}
   }
 
   // 4. Find all .model XML files in the 3MF package
@@ -475,7 +480,7 @@ export async function parse3MF(buffer, previewIndex = 0) {
       const objPid = objEl.getAttribute('pid');
       const objPindex = parseInt(objEl.getAttribute('pindex'), 10);
       const objGroupHex = (objPid && !isNaN(objPindex) && colorGroups[objPid]?.[objPindex]) ? colorGroups[objPid][objPindex] : null;
-      const defaultHex = objGroupHex || filamentColours[objExtruder - 1] || null;
+      const defaultHex = objGroupHex || filamentColours[objExtruder - 1] || (sliceInfoColors && sliceInfoColors[objExtruder - 1]) || null;
 
       const meshes = Array.from(objEl.getElementsByTagName('*')).filter(el => el.localName.toLowerCase() === 'mesh');
       for (const mesh of meshes) {
@@ -757,26 +762,27 @@ export function generateThumbnailSnapshot(geometry, color = '#38bdf8', width = 4
         box.getSize(size);
         const maxDim = Math.max(size.x, size.y, size.z) || 20;
 
-        // Create model mesh (supports 3MF multi-color vertex colors)
+        // Create model mesh (supports 3MF multi-color vertex colors & single-color 3MF primaryColor)
         const hasColors = geomClone.hasAttribute('color');
+        const effectiveColor = (!hasColors && geometry.userData?.primaryColor) ? geometry.userData.primaryColor : color;
         const material = new THREE.MeshStandardMaterial({
-          color: hasColors ? 0xffffff : new THREE.Color(color),
+          color: hasColors ? 0xffffff : new THREE.Color(effectiveColor),
           vertexColors: hasColors,
-          metalness: 0.2,
-          roughness: 0.4
+          metalness: 0.15,
+          roughness: 0.45
         });
         const mesh = new THREE.Mesh(geomClone, material);
         scene.add(mesh);
 
-        // Lights
-        const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+        // Lights (neutral fill light to preserve accurate 3MF filament colors)
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.95);
         scene.add(ambientLight);
 
-        const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.4);
+        const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.35);
         dirLight1.position.set(maxDim * 2, maxDim * 3, maxDim * 2.5);
         scene.add(dirLight1);
 
-        const dirLight2 = new THREE.DirectionalLight(0x38bdf8, 0.6);
+        const dirLight2 = new THREE.DirectionalLight(0xe2e8f0, 0.65);
         dirLight2.position.set(-maxDim * 2, maxDim * 1.5, -maxDim * 2);
         scene.add(dirLight2);
 

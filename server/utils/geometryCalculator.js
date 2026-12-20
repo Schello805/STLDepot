@@ -559,7 +559,7 @@ async function calculate3MFGeometry(filePath, density, infillFactor) {
 export async function updateProjectGeometry(projectId, { syncMulticolor = false } = {}) {
   try {
     const { db } = await import('../db.js');
-    const project = db.prepare('SELECT id, filament_type, is_multicolor, color_count FROM projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, filament_type, filament_color, is_multicolor, color_count FROM projects WHERE id = ?').get(projectId);
     if (!project) return;
 
     // Load material settings
@@ -579,6 +579,7 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
     let detectedMultiColor = false;
     let maxColorCount = 1;
     let has3MF = false;
+    let detectedPrimaryColor = null;
 
     for (const f of files) {
       if (!f.file_path || !fs.existsSync(f.file_path)) continue;
@@ -589,6 +590,9 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       }
       if (typeof geo.colorCount === 'number' && geo.colorCount > maxColorCount) {
         maxColorCount = geo.colorCount;
+      }
+      if (!detectedPrimaryColor && Array.isArray(geo.detectedColors) && geo.detectedColors.length > 0) {
+        detectedPrimaryColor = geo.detectedColors[0];
       }
       if (geo.volumeCm3 > 0 || geo.weightGrams > 0) {
         totalVolume += geo.volumeCm3;
@@ -609,6 +613,11 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
     if (has3MF) {
       updates.push('color_count = ?');
       params.push(maxColorCount);
+
+      if (detectedPrimaryColor && (!project.filament_color || project.filament_color.toLowerCase() === '#38bdf8')) {
+        updates.push('filament_color = ?');
+        params.push(detectedPrimaryColor);
+      }
 
       if (detectedMultiColor && !project.is_multicolor) {
         updates.push('is_multicolor = 1');

@@ -483,7 +483,7 @@ router.post('/recalculate-weights', async (req, res) => {
     }
     const infillFactor = typeof settings.infill_factor === 'number' ? settings.infill_factor : 0.35;
 
-    const projects = db.prepare('SELECT id, filament_type, volume_cm3, weight_grams FROM projects').all();
+    const projects = db.prepare('SELECT id, filament_type, filament_color, volume_cm3, weight_grams FROM projects').all();
     let updatedCount = 0;
 
     for (const proj of projects) {
@@ -493,6 +493,7 @@ router.post('/recalculate-weights', async (req, res) => {
       let has3MF = false;
       let detectedMultiColor = false;
       let maxColorCount = 1;
+      let detectedPrimaryColor = null;
 
       const density = matMap.get((proj.filament_type || 'PLA').toUpperCase()) || 1.24;
 
@@ -503,6 +504,9 @@ router.post('/recalculate-weights', async (req, res) => {
         if (geo.isMultiColor) detectedMultiColor = true;
         if (typeof geo.colorCount === 'number' && geo.colorCount > maxColorCount) {
           maxColorCount = geo.colorCount;
+        }
+        if (!detectedPrimaryColor && Array.isArray(geo.detectedColors) && geo.detectedColors.length > 0) {
+          detectedPrimaryColor = geo.detectedColors[0];
         }
         
         if (geo.volumeCm3 > 0 || geo.weightGrams > 0) {
@@ -527,6 +531,10 @@ router.post('/recalculate-weights', async (req, res) => {
       if (has3MF) {
         updates.push('is_multicolor = ?', 'color_count = ?');
         params.push(detectedMultiColor ? 1 : 0, maxColorCount);
+        if (detectedPrimaryColor && (!proj.filament_color || proj.filament_color.toLowerCase() === '#38bdf8')) {
+          updates.push('filament_color = ?');
+          params.push(detectedPrimaryColor);
+        }
       }
 
       if (updates.length > 0) {

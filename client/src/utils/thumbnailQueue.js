@@ -68,7 +68,8 @@ class ThumbnailQueue {
         dataUrl = await extract3MFThumbnail(buffer);
         if (!dataUrl) {
           const geom = await parse3MF(buffer);
-          dataUrl = await generateThumbnailSnapshot(geom, task.filamentColor, 480, 360);
+          const effectiveColor = geom.userData?.primaryColor || task.filamentColor;
+          dataUrl = await generateThumbnailSnapshot(geom, effectiveColor, 480, 360);
         }
       } else {
         const geom = parseSTL(buffer);

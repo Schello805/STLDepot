@@ -251,10 +251,19 @@ export default function ThreeCanvas({
         setHasMultiColor(isMulti);
         setDetectedFilaments(geometry.userData?.usedColors || geometry.userData?.filamentColors || []);
         setDetectedColorCount(geometry.userData?.colorCount || 1);
+
+        // Apply detected single-color 3MF filament color directly to preview
+        const effectiveColor = (!isMulti && geometry.userData?.primaryColor)
+          ? geometry.userData.primaryColor
+          : color;
+        if (!isMulti && geometry.userData?.primaryColor && geometry.userData.primaryColor !== color) {
+          setColor(geometry.userData.primaryColor);
+        }
+
         if (onGeometryLoaded) onGeometryLoaded(modelStats, geometry);
 
         // Material creation
-        const material = createMaterial(materialMode, color, false, geometry);
+        const material = createMaterial(materialMode, effectiveColor, false, geometry);
         const mesh = new THREE.Mesh(geometry, material);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
