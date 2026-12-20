@@ -114,23 +114,45 @@ export function hexToRgb(hex) {
   return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
 }
 
-export function decodeSlotFromPaintColor(str) {
-  if (!str) return null;
+function normalizeHexColor(hex) {
+  if (!hex || typeof hex !== 'string') return null;
+  let h = hex.trim().replace(/^#/, '');
+  if (h.length === 8) h = h.slice(0, 6);
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
+  return '#' + h.toLowerCase();
+}
+
+export function extractSlotsFromPaintColor(str) {
+  if (!str || typeof str !== 'string') return [];
   const s = str.trim().toUpperCase();
-  const codeMap = [
+  const slots = new Set();
+  const extendedCodes = [
     { code: 'FC', slot: 16 }, { code: 'EC', slot: 15 }, { code: 'DC', slot: 14 },
     { code: 'CC', slot: 13 }, { code: 'BC', slot: 12 }, { code: 'AC', slot: 11 },
     { code: '9C', slot: 10 }, { code: '8C', slot: 9 },  { code: '5C', slot: 8 },
     { code: '4C', slot: 7 },  { code: '3C', slot: 6 },  { code: '2C', slot: 5 },
-    { code: '1C', slot: 4 },  { code: '0C', slot: 3 },  { code: '8',  slot: 2 },
-    { code: '4',  slot: 1 }
+    { code: '1C', slot: 4 },  { code: '0C', slot: 3 }
   ];
-  for (const item of codeMap) {
-    if (s.includes(item.code)) return item.slot;
+  let remaining = s;
+  for (const item of extendedCodes) {
+    if (remaining.includes(item.code)) {
+      slots.add(item.slot);
+      remaining = remaining.split(item.code).join('');
+    }
   }
-  const num = parseInt(s, 16);
-  if (!isNaN(num) && num > 0 && num <= 16) return num;
-  return null;
+  if (remaining.includes('8')) slots.add(2);
+  if (remaining.includes('4')) slots.add(1);
+  if (slots.size === 0) {
+    const num = parseInt(s, 16);
+    if (!isNaN(num) && num > 0 && num <= 16) slots.add(num);
+  }
+  return Array.from(slots);
+}
+
+export function decodeSlotFromPaintColor(str) {
+  const slots = extractSlotsFromPaintColor(str);
+  return slots.length > 0 ? slots[0] : null;
 }
 
 function get3MFMetadataValue(element, key) {
@@ -191,19 +213,73 @@ export async function extract3MFThumbnail(buffer) {
 export async function parse3MF(buffer, previewIndex = 0) {
   const zip = await JSZip.loadAsync(buffer);
 
-  // 1. Extract filament colors from Bambu / OrcaSlicer project config if present
+  // 1. Extract filament palette from Bambu / OrcaSlicer / PrusaSlicer config (lookup table only)
   let filamentColours = [];
   const projSettingsFile = zip.file(/Metadata\/project_settings\.config$/i)?.[0];
   if (projSettingsFile) {
     try {
       const text = await projSettingsFile.async('text');
-      const m = text.match(/\"filament_colour\":\s*\[(.*?)\]/s);
+      const m = text.match(/"filament_colour"\s*:\s*\[(.*?)\]/s);
       if (m) {
-        filamentColours = JSON.parse('[' + m[1] + ']').map(c => c.trim());
+        filamentColours = JSON.parse('[' + m[1] + ']').map(c => normalizeHexColor(c) || c.trim());
       }
     } catch (e) {
       console.warn('Could not parse project_settings.config in 3MF:', e);
     }
+  }
+  if (filamentColours.length === 0) {
+    const prusaCfg = zip.file(/Metadata\/Slic3r_PE\.config$/i)?.[0];
+    if (prusaCfg) {
+      try {
+        const text = await prusaCfg.async('text');
+        const m = text.match(/extruder_colour\s*=\s*([^\r\n]+)/i);
+        if (m) {
+          filamentColours = m[1].split(/[;,]/).map(c => normalizeHexColor(c) || c.trim()).filter(Boolean);
+        }
+      } catch {}
+    }
+  }
+
+  // 1b. Check slice_info.config for exact used filaments (used_g / used_m > 0)
+  let sliceInfoColors = null;
+  let sliceInfoColorCount = null;
+  const sliceInfoFiles = zip.file(/slice_info/i) || [];
+  for (const sf of sliceInfoFiles) {
+    try {
+      const text = await sf.async('text');
+      const filamentTags = [...text.matchAll(/<filament\b([^>]*)\/?>/gi)];
+      if (filamentTags.length > 0) {
+        const usedKeys = new Set();
+        const usedHexes = [];
+        let hasUsageMetric = false;
+        for (const match of filamentTags) {
+          const attrs = match[1] || '';
+          const usedGMatch = attrs.match(/\bused_g=["']([0-9.]+)["']/i);
+          const usedMMatch = attrs.match(/\bused_m=["']([0-9.]+)["']/i);
+          const idMatch = attrs.match(/\bid=["']([^"']+)["']/i);
+          const colorMatch = attrs.match(/\bcolor=["']([^"']+)["']/i);
+          const usedG = usedGMatch ? parseFloat(usedGMatch[1]) : null;
+          const usedM = usedMMatch ? parseFloat(usedMMatch[1]) : null;
+          if (usedG !== null || usedM !== null) {
+            hasUsageMetric = true;
+            if ((usedG !== null && usedG <= 0) && (usedM === null || usedM <= 0)) {
+              continue;
+            }
+          }
+          const normHex = normalizeHexColor(colorMatch?.[1]);
+          const key = normHex || `slot:${idMatch?.[1] || usedKeys.size + 1}`;
+          if (!usedKeys.has(key)) {
+            usedKeys.add(key);
+            if (normHex) usedHexes.push(normHex);
+          }
+        }
+        if (hasUsageMetric && usedKeys.size > 0) {
+          sliceInfoColors = usedHexes;
+          sliceInfoColorCount = usedKeys.size;
+          break;
+        }
+      }
+    } catch {}
   }
 
   // 2. Extract object/part extruders from model_settings.config
@@ -353,6 +429,18 @@ export async function parse3MF(buffer, previewIndex = 0) {
   const positions = [];
   const colors = [];
   let hasAnyColor = false;
+  const usedColorKeys = new Set();
+  const usedHexSet = new Set();
+
+  const recordUsedColor = (hex, fallbackSlot = null) => {
+    const norm = normalizeHexColor(hex);
+    if (norm) {
+      usedColorKeys.add(norm);
+      usedHexSet.add(norm);
+    } else if (fallbackSlot) {
+      usedColorKeys.add(`slot:${fallbackSlot}`);
+    }
+  };
 
   for (const modelFile of modelFiles) {
     const relName = modelFile.name.replace(/^\//, '');
@@ -383,8 +471,11 @@ export async function parse3MF(buffer, previewIndex = 0) {
         ? selectedTransforms.get(`${relName}#${objId}`) || []
         : [null];
       if (objectTransforms.length === 0) continue;
-      const objExtruder = compExtruders[relName + '#' + objId] || objectExtruders[objId] || 1;
-      const defaultHex = filamentColours[objExtruder - 1] || null;
+      const objExtruder = compExtruders[relName + '#' + objId] || partExtruders[objId] || objectExtruders[objId] || 1;
+      const objPid = objEl.getAttribute('pid');
+      const objPindex = parseInt(objEl.getAttribute('pindex'), 10);
+      const objGroupHex = (objPid && !isNaN(objPindex) && colorGroups[objPid]?.[objPindex]) ? colorGroups[objPid][objPindex] : null;
+      const defaultHex = objGroupHex || filamentColours[objExtruder - 1] || null;
 
       const meshes = Array.from(objEl.getElementsByTagName('*')).filter(el => el.localName.toLowerCase() === 'mesh');
       for (const mesh of meshes) {
@@ -404,19 +495,29 @@ export async function parse3MF(buffer, previewIndex = 0) {
           const v3 = rawVertices[parseInt(t.getAttribute('v3'), 10)];
           if (!v1 || !v2 || !v3) continue;
 
-          // Resolve color
+          // Resolve color & track actually used colors/slots
           let triHex = defaultHex;
-          const paintColorAttr = t.getAttribute('paint_color');
+          const paintColorAttr = t.getAttribute('paint_color') || t.getAttribute('mmu_segmentation');
           if (paintColorAttr) {
-            const slot = decodeSlotFromPaintColor(paintColorAttr);
-            if (slot && filamentColours[slot - 1]) {
-              triHex = filamentColours[slot - 1];
+            const slots = extractSlotsFromPaintColor(paintColorAttr);
+            for (const s of slots) {
+              recordUsedColor(filamentColours[s - 1] || null, s);
+            }
+            if (slots.length > 0 && filamentColours[slots[0] - 1]) {
+              triHex = filamentColours[slots[0] - 1];
             }
           } else {
-            const pid = t.getAttribute('pid');
+            const pid = t.getAttribute('pid') || objPid;
             const p1 = parseInt(t.getAttribute('p1'), 10);
             if (pid && !isNaN(p1) && colorGroups[pid]?.[p1]) {
               triHex = colorGroups[pid][p1];
+              recordUsedColor(triHex);
+              const p2 = parseInt(t.getAttribute('p2'), 10);
+              const p3 = parseInt(t.getAttribute('p3'), 10);
+              if (!isNaN(p2) && colorGroups[pid]?.[p2]) recordUsedColor(colorGroups[pid][p2]);
+              if (!isNaN(p3) && colorGroups[pid]?.[p3]) recordUsedColor(colorGroups[pid][p3]);
+            } else if (triHex) {
+              recordUsedColor(triHex, objExtruder);
             }
           }
 
@@ -475,16 +576,20 @@ export async function parse3MF(buffer, previewIndex = 0) {
         positions.push(v3.x, v3.y, v3.z);
 
         const restAttr = match[4] || '';
-        const paintMatch = restAttr.match(/paint_color=["']([^"']+)["']/i);
+        const paintMatch = restAttr.match(/(?:paint_color|mmu_segmentation)=["']([^"']+)["']/i);
         let rgb = null;
         if (paintMatch) {
-          const slot = decodeSlotFromPaintColor(paintMatch[1]);
-          if (slot && filamentColours[slot - 1]) {
-            rgb = hexToRgb(filamentColours[slot - 1]);
+          const slots = extractSlotsFromPaintColor(paintMatch[1]);
+          for (const s of slots) {
+            recordUsedColor(filamentColours[s - 1] || null, s);
+          }
+          if (slots.length > 0 && filamentColours[slots[0] - 1]) {
+            rgb = hexToRgb(filamentColours[slots[0] - 1]);
           }
         }
         if (!rgb && filamentColours.length > 0) {
           rgb = hexToRgb(filamentColours[0]);
+          recordUsedColor(filamentColours[0], 1);
         }
 
         if (rgb) {
@@ -501,13 +606,28 @@ export async function parse3MF(buffer, previewIndex = 0) {
     throw new Error('Keine 3D-Polygon-Daten im 3MF Paket gefunden');
   }
 
+  const finalUsedColors = (sliceInfoColors && sliceInfoColors.length > 0)
+    ? sliceInfoColors
+    : Array.from(usedHexSet);
+  const colorCount = sliceInfoColorCount !== null
+    ? Math.max(1, sliceInfoColorCount)
+    : Math.max(1, usedColorKeys.size);
+  const isMultiColor = colorCount > 1;
+
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  if (hasAnyColor && colors.length === positions.length) {
+  // Only attach vertex colors when actually multicolor, so single-color 3MFs can still be recolored freely in the viewer
+  if (isMultiColor && hasAnyColor && colors.length === positions.length) {
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.userData.hasVertexColors = true;
+  } else {
+    geometry.userData.hasVertexColors = false;
   }
-  geometry.userData.filamentColors = filamentColours;
+  geometry.userData.colorCount = colorCount;
+  geometry.userData.isMultiColor = isMultiColor;
+  geometry.userData.usedColors = finalUsedColors;
+  geometry.userData.primaryColor = finalUsedColors[0] || null;
+  geometry.userData.filamentColors = finalUsedColors;
   geometry.userData.previewOptions = selectedTransforms ? previewOptions : [];
   geometry.userData.activePreviewIndex = selectedTransforms ? Math.min(Math.max(previewIndex, 0), previewOptions.length - 1) : 0;
   geometry.computeVertexNormals();

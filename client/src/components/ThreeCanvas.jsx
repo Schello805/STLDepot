@@ -70,6 +70,7 @@ export default function ThreeCanvas({
   const [stats, setStats] = useState(null);
   const [hasMultiColor, setHasMultiColor] = useState(false);
   const [detectedFilaments, setDetectedFilaments] = useState([]);
+  const [detectedColorCount, setDetectedColorCount] = useState(1);
   const bedMeshRef = useRef(null);
 
   // Pro Tools: Clipping (Schnitt-Ebene) & Point-to-Point Measurement
@@ -246,9 +247,10 @@ export default function ThreeCanvas({
         centerAndAlignGeometry(geometry);
         const modelStats = analyzeGeometry(geometry);
         setStats(modelStats);
-        const isMulti = geometry.hasAttribute('color') || !!geometry.userData?.hasVertexColors;
+        const isMulti = Boolean(geometry.userData?.isMultiColor) || (geometry.hasAttribute('color') && Boolean(geometry.userData?.hasVertexColors));
         setHasMultiColor(isMulti);
-        setDetectedFilaments(geometry.userData?.filamentColors || []);
+        setDetectedFilaments(geometry.userData?.usedColors || geometry.userData?.filamentColors || []);
+        setDetectedColorCount(geometry.userData?.colorCount || 1);
         if (onGeometryLoaded) onGeometryLoaded(modelStats, geometry);
 
         // Material creation
@@ -799,7 +801,7 @@ export default function ThreeCanvas({
             <div className="flex items-center gap-2 p-1.5 px-3 rounded-xl bg-slate-900/90 backdrop-blur-md border border-cyan-500/40 pointer-events-auto shadow-lg text-xs font-semibold text-cyan-300">
               <span className="flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5 text-cyan-400" />
-                <span>3MF Mehrfarb-Vorschau</span>
+                <span>3MF Mehrfarb-Vorschau{detectedColorCount > 1 ? ` (${detectedColorCount} Farben)` : ''}</span>
               </span>
               {detectedFilaments.length > 0 && (
                 <div className="flex items-center gap-1 pl-1.5 border-l border-slate-700">

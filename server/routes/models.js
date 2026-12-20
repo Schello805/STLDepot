@@ -258,6 +258,7 @@ router.post('/', upload.array('files', 50), (req, res) => {
       tags = '[]',
       thumbnail_base64 = '',
       is_multicolor = 0,
+      color_count = 1,
       duplicate_action = 'keep_both' // 'skip' | 'overwrite' | 'keep_both'
     } = req.body;
 
@@ -433,13 +434,14 @@ router.post('/', upload.array('files', 50), (req, res) => {
     }
 
     const multiColorVal = (is_multicolor === 'true' || is_multicolor === '1' || is_multicolor === 1 || is_multicolor === true) ? 1 : 0;
+    const colorCountVal = Math.max(1, parseInt(color_count, 10) || (multiColorVal ? 2 : 1));
 
     db.prepare(`
       INSERT INTO projects (
         id, title, description, category, author, license,
         thumbnail_url, filament_type, filament_color, infill_percentage,
-        print_time_minutes, nozzle_size, supports_needed, is_multicolor, source_url, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        print_time_minutes, nozzle_size, supports_needed, is_multicolor, color_count, source_url, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       projectId,
       finalTitle,
@@ -455,6 +457,7 @@ router.post('/', upload.array('files', 50), (req, res) => {
       parseFloat(nozzle_size) || 0.4,
       supports_needed === 'true' || supports_needed === '1' || supports_needed === 1 ? 1 : 0,
       multiColorVal,
+      colorCountVal,
       source_url.trim(),
       notes.trim()
     );
@@ -531,6 +534,7 @@ router.post('/batch', upload.array('files', 500), (req, res) => {
       author = '',
       tags = '[]',
       is_multicolor = 0,
+      color_count = 1,
       duplicate_action = 'keep_both' // 'skip' | 'overwrite' | 'keep_both'
     } = req.body;
 
@@ -680,6 +684,7 @@ router.put('/:id', (req, res) => {
       supports_needed,
       is_favorite,
       is_multicolor,
+      color_count,
       source_url,
       notes,
       tags,
@@ -708,6 +713,9 @@ router.put('/:id', (req, res) => {
     const multiColorVal = is_multicolor !== undefined 
       ? ((is_multicolor === 'true' || is_multicolor === '1' || is_multicolor === 1 || is_multicolor === true) ? 1 : 0)
       : null;
+    const colorCountVal = color_count !== undefined && color_count !== null && color_count !== ''
+      ? Math.max(1, parseInt(color_count, 10) || 1)
+      : null;
 
     db.prepare(`
       UPDATE projects SET
@@ -724,6 +732,7 @@ router.put('/:id', (req, res) => {
         supports_needed = COALESCE(?, supports_needed),
         is_favorite = COALESCE(?, is_favorite),
         is_multicolor = COALESCE(?, is_multicolor),
+        color_count = COALESCE(?, color_count),
         source_url = COALESCE(?, source_url),
         notes = COALESCE(?, notes),
         updated_at = CURRENT_TIMESTAMP
@@ -742,6 +751,7 @@ router.put('/:id', (req, res) => {
       supports_needed !== undefined ? (supports_needed ? 1 : 0) : null,
       is_favorite !== undefined ? (is_favorite ? 1 : 0) : null,
       multiColorVal,
+      colorCountVal,
       source_url,
       notes,
       projectId

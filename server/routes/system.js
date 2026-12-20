@@ -490,12 +490,20 @@ router.post('/recalculate-weights', async (req, res) => {
       const files = db.prepare('SELECT * FROM project_files WHERE project_id = ?').all(proj.id);
       let totalVolume = 0;
       let totalWeight = 0;
+      let has3MF = false;
+      let detectedMultiColor = false;
+      let maxColorCount = 1;
 
       const density = matMap.get((proj.filament_type || 'PLA').toUpperCase()) || 1.24;
 
       for (const f of files) {
         if (!f.file_path || !fs.existsSync(f.file_path)) continue;
+        if (f.file_path.toLowerCase().endsWith('.3mf')) has3MF = true;
         const geo = await calculateFileGeometry(f.file_path, proj.filament_type || 'PLA', density, infillFactor);
+        if (geo.isMultiColor) detectedMultiColor = true;
+        if (typeof geo.colorCount === 'number' && geo.colorCount > maxColorCount) {
+          maxColorCount = geo.colorCount;
+        }
         
         if (geo.volumeCm3 > 0 || geo.weightGrams > 0) {
           totalVolume += geo.volumeCm3;
@@ -509,12 +517,21 @@ router.post('/recalculate-weights', async (req, res) => {
         }
       }
 
+      const updates = [];
+      const params = [];
+
       if (totalVolume > 0 || totalWeight > 0) {
-        db.prepare(`
-          UPDATE projects 
-          SET volume_cm3 = ?, weight_grams = ? 
-          WHERE id = ?
-        `).run(parseFloat(totalVolume.toFixed(2)), parseFloat(totalWeight.toFixed(1)), proj.id);
+        updates.push('volume_cm3 = ?', 'weight_grams = ?');
+        params.push(parseFloat(totalVolume.toFixed(2)), parseFloat(totalWeight.toFixed(1)));
+      }
+      if (has3MF) {
+        updates.push('is_multicolor = ?', 'color_count = ?');
+        params.push(detectedMultiColor ? 1 : 0, maxColorCount);
+      }
+
+      if (updates.length > 0) {
+        params.push(proj.id);
+        db.prepare(`UPDATE projects SET ${updates.join(', ')} WHERE id = ?`).run(...params);
         updatedCount++;
       }
     }

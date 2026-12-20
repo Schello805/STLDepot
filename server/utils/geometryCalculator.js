@@ -130,17 +130,344 @@ function calculateSTLGeometry(filePath, density, infillFactor) {
 }
 
 /**
+ * Normalizes hex color strings (#RGB, #RRGGBB, #RRGGBBAA) to lowercase #rrggbb.
+ */
+function normalizeHexColor(hex) {
+  if (!hex || typeof hex !== 'string') return null;
+  let h = hex.trim().replace(/^#/, '');
+  if (h.length === 8) h = h.slice(0, 6);
+  if (h.length === 3) h = h.split('').map(c => c + c).join('');
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
+  return '#' + h.toLowerCase();
+}
+
+/**
+ * Extracts all extruder/filament slots (1..16) referenced in a Bambu/Orca/Prusa
+ * paint_color / mmu_segmentation hex string.
+ */
+export function extractSlotsFromPaintColor(str) {
+  if (!str || typeof str !== 'string') return [];
+  const s = str.trim().toUpperCase();
+  const slots = new Set();
+  const extendedCodes = [
+    { code: 'FC', slot: 16 }, { code: 'EC', slot: 15 }, { code: 'DC', slot: 14 },
+    { code: 'CC', slot: 13 }, { code: 'BC', slot: 12 }, { code: 'AC', slot: 11 },
+    { code: '9C', slot: 10 }, { code: '8C', slot: 9 },  { code: '5C', slot: 8 },
+    { code: '4C', slot: 7 },  { code: '3C', slot: 6 },  { code: '2C', slot: 5 },
+    { code: '1C', slot: 4 },  { code: '0C', slot: 3 }
+  ];
+
+  // Match extended 2-char codes first and remove them so '4' or '8' inside '4C'/'8C' aren't double-counted
+  let remaining = s;
+  for (const item of extendedCodes) {
+    if (remaining.includes(item.code)) {
+      slots.add(item.slot);
+      remaining = remaining.split(item.code).join('');
+    }
+  }
+  if (remaining.includes('8')) slots.add(2);
+  if (remaining.includes('4')) slots.add(1);
+
+  if (slots.size === 0) {
+    const num = parseInt(s, 16);
+    if (!isNaN(num) && num > 0 && num <= 16) slots.add(num);
+  }
+  return Array.from(slots);
+}
+
+/**
+ * Precisely analyzes colors actually used in a 3MF package (not just configured AMS slots).
+ * Returns { isMultiColor, colorCount, colors }.
+ */
+export async function analyze3MFColors(zip) {
+  const fileNames = Object.keys(zip.files);
+
+  // 1. Highest priority: Bambu / Orca / Anycubic slice_info.config (exact sliced filaments with used_g / used_m > 0)
+  const sliceInfoFiles = fileNames.filter(n => n.toLowerCase().includes('slice_info'));
+  for (const name of sliceInfoFiles) {
+    try {
+      const text = await zip.files[name].async('text');
+      const filamentTags = [...text.matchAll(/<filament\b([^>]*)\/?>/gi)];
+      if (filamentTags.length > 0) {
+        const usedColorSet = new Set();
+        const usedHexList = [];
+        let hasUsageMetric = false;
+
+        for (const match of filamentTags) {
+          const attrs = match[1] || '';
+          const usedGMatch = attrs.match(/\bused_g=["']([0-9.]+)["']/i);
+          const usedMMatch = attrs.match(/\bused_m=["']([0-9.]+)["']/i);
+          const idMatch = attrs.match(/\bid=["']([^"']+)["']/i);
+          const colorMatch = attrs.match(/\bcolor=["']([^"']+)["']/i);
+
+          const usedG = usedGMatch ? parseFloat(usedGMatch[1]) : null;
+          const usedM = usedMMatch ? parseFloat(usedMMatch[1]) : null;
+          if (usedG !== null || usedM !== null) {
+            hasUsageMetric = true;
+            if ((usedG !== null && usedG <= 0) && (usedM === null || usedM <= 0)) {
+              continue; // Configured slot, not actually used in print
+            }
+          }
+
+          const normHex = normalizeHexColor(colorMatch?.[1]);
+          const key = normHex || `slot:${idMatch?.[1] || usedColorSet.size + 1}`;
+          if (!usedColorSet.has(key)) {
+            usedColorSet.add(key);
+            if (normHex) usedHexList.push(normHex);
+          }
+        }
+
+        if (hasUsageMetric && usedColorSet.size > 0) {
+          const colorCount = usedColorSet.size;
+          return {
+            isMultiColor: colorCount > 1,
+            colorCount,
+            colors: usedHexList
+          };
+        }
+      }
+    } catch {}
+  }
+
+  // 2. Load configured filament palette as lookup table ONLY (do NOT assume all slots are used!)
+  let palette = [];
+  const projSettingsName = fileNames.find(n => /metadata\/project_settings\.config$/i.test(n));
+  if (projSettingsName) {
+    try {
+      const text = await zip.files[projSettingsName].async('text');
+      const m = text.match(/"filament_colour"\s*:\s*\[(.*?)\]/s);
+      if (m) {
+        const parsed = JSON.parse('[' + m[1] + ']');
+        if (Array.isArray(parsed)) {
+          palette = parsed.map(c => normalizeHexColor(c));
+        }
+      }
+    } catch {}
+  }
+  if (palette.length === 0) {
+    const prusaCfgName = fileNames.find(n => /metadata\/slic3r_pe\.config$/i.test(n));
+    if (prusaCfgName) {
+      try {
+        const text = await zip.files[prusaCfgName].async('text');
+        const m = text.match(/extruder_colour\s*=\s*([^\r\n]+)/i);
+        if (m) {
+          palette = m[1].split(/[;,]/).map(c => normalizeHexColor(c));
+        }
+      } catch {}
+    }
+  }
+
+  // 3. Parse assigned object & part extruders from model_settings.config / Slic3r_PE_model.config
+  const objectExtruders = {};
+  const partExtruders = {};
+  const explicitModelSettingsExtruders = new Set();
+  const modelSettingsName = fileNames.find(n => /metadata\/(model_settings|slic3r_pe_model)\.config$/i.test(n));
+  if (modelSettingsName) {
+    try {
+      const text = await zip.files[modelSettingsName].async('text');
+      const objMatches = text.matchAll(/<object\s+[^>]*id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/object>/gi);
+      for (const match of objMatches) {
+        const objId = match[1];
+        const objBlock = match[2];
+
+        // Object-level extruder (outside <part> blocks)
+        const withoutParts = objBlock.replace(/<part\b[\s\S]*?<\/part>/gi, '');
+        const extMatch = withoutParts.match(/<metadata\s+[^>]*key=["']extruder["'][^>]*value=["'](\d+)["']/i);
+        if (extMatch) {
+          const ext = parseInt(extMatch[1], 10);
+          if (ext > 0) {
+            objectExtruders[objId] = ext;
+            explicitModelSettingsExtruders.add(ext);
+          }
+        }
+
+        // Part-level extruders
+        const partMatches = objBlock.matchAll(/<part\s+[^>]*id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/part>/gi);
+        for (const pMatch of partMatches) {
+          const pId = pMatch[1];
+          const pBlock = pMatch[2];
+          const pExt = pBlock.match(/<metadata\s+[^>]*key=["']extruder["'][^>]*value=["'](\d+)["']/i);
+          if (pExt) {
+            const ext = parseInt(pExt[1], 10);
+            if (ext > 0) {
+              partExtruders[pId] = ext;
+              explicitModelSettingsExtruders.add(ext);
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 4. Map component paths in 3D/3dmodel.model to root object extruders
+  const compExtruders = {};
+  const mainModelName = fileNames.find(n => /(?:^|\/)3dmodel\.model$/i.test(n));
+  if (mainModelName) {
+    try {
+      const text = await zip.files[mainModelName].async('text');
+      const objMatches = text.matchAll(/<object\s+[^>]*id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/object>/gi);
+      for (const match of objMatches) {
+        const rootObjId = match[1];
+        const rootExt = objectExtruders[rootObjId];
+        if (rootExt) {
+          const compMatches = match[2].matchAll(/<component\b([^>]*)\/?>/gi);
+          for (const c of compMatches) {
+            const attrs = c[1] || '';
+            const pathMatch = attrs.match(/(?:p:)?path=["']([^"']+)["']/i);
+            const idMatch = attrs.match(/objectid=["']([^"']+)["']/i);
+            if (pathMatch && idMatch) {
+              const compPath = pathMatch[1].replace(/^\//, '');
+              compExtruders[`${compPath}#${idMatch[1]}`] = rootExt;
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 5. Inspect all *.model files for actually referenced triangle/object colors & paint_color slots
+  const modelFiles = Object.values(zip.files).filter(f => f.name.toLowerCase().endsWith('.model'));
+  const usedColorKeys = new Set();
+  const usedHexSet = new Set();
+
+  const recordSlot = (slot) => {
+    const hex = palette[slot - 1] || null;
+    if (hex) {
+      usedColorKeys.add(hex);
+      usedHexSet.add(hex);
+    } else {
+      usedColorKeys.add(`slot:${slot}`);
+    }
+  };
+
+  const recordHex = (hex) => {
+    const norm = normalizeHexColor(hex);
+    if (norm) {
+      usedColorKeys.add(norm);
+      usedHexSet.add(norm);
+    }
+  };
+
+  for (const modelFile of modelFiles) {
+    try {
+      const xml = await modelFile.async('text');
+      const relName = modelFile.name.replace(/^\//, '');
+
+      // Parse Standard 3MF ColorGroups & BaseMaterials defined in this file
+      const colorGroups = {};
+      const cgRegex = /<(?:\w+:)?(?:colorgroup|basematerials)\b[^>]*\bid=["']([^"']+)["'][^>]*>([\s\S]*?)<\/(?:\w+:)?(?:colorgroup|basematerials)>/gi;
+      let cgMatch;
+      while ((cgMatch = cgRegex.exec(xml)) !== null) {
+        const groupId = cgMatch[1];
+        const inner = cgMatch[2];
+        const list = [];
+        const entryRegex = /\b(?:color|displaycolor)=["']([^"']+)["']/gi;
+        let eMatch;
+        while ((eMatch = entryRegex.exec(inner)) !== null) {
+          list.push(normalizeHexColor(eMatch[1]));
+        }
+        if (list.length > 0) colorGroups[groupId] = list;
+      }
+
+      // Inspect each <object> that actually contains a <mesh>
+      const objRegex = /<(?:\w+:)?object\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?object>/gi;
+      let objMatch;
+      while ((objMatch = objRegex.exec(xml)) !== null) {
+        const objAttrs = objMatch[1] || '';
+        const objInner = objMatch[2] || '';
+        if (!/<(?:\w+:)?mesh\b/i.test(objInner)) continue;
+
+        const objId = objAttrs.match(/\bid=["']([^"']+)["']/i)?.[1] || '1';
+        const objPid = objAttrs.match(/\bpid=["']([^"']+)["']/i)?.[1] || null;
+        const objPindexStr = objAttrs.match(/\bpindex=["'](\d+)["']/i)?.[1] || null;
+        const objDefaultGroupColor = (objPid && objPindexStr !== null)
+          ? colorGroups[objPid]?.[parseInt(objPindexStr, 10)] || null
+          : null;
+
+        const objExt = compExtruders[`${relName}#${objId}`]
+          || partExtruders[objId]
+          || objectExtruders[objId]
+          || 1;
+
+        let hasUnpaintedTriangle = false;
+        const triRegex = /<(?:\w+:)?triangle\b([^>]*)\/?>/gi;
+        let triMatch;
+        while ((triMatch = triRegex.exec(objInner)) !== null) {
+          const tAttrs = triMatch[1] || '';
+
+          // Bambu/Orca paint_color or Prusa mmu_segmentation
+          const paintMatch = tAttrs.match(/\b(?:paint_color|mmu_segmentation)=["']([^"']+)["']/i);
+          if (paintMatch && paintMatch[1].trim()) {
+            const slots = extractSlotsFromPaintColor(paintMatch[1]);
+            if (slots.length > 0) {
+              for (const s of slots) recordSlot(s);
+              continue;
+            }
+          }
+
+          // Standard 3MF triangle pid + p1/p2/p3
+          const pidMatch = tAttrs.match(/\bpid=["']([^"']+)["']/i);
+          const p1Match = tAttrs.match(/\bp1=["'](\d+)["']/i);
+          const activePid = pidMatch?.[1] || objPid;
+          if (activePid && p1Match && colorGroups[activePid]) {
+            const c1 = colorGroups[activePid][parseInt(p1Match[1], 10)];
+            if (c1) recordHex(c1);
+            const p2Match = tAttrs.match(/\bp2=["'](\d+)["']/i);
+            const p3Match = tAttrs.match(/\bp3=["'](\d+)["']/i);
+            if (p2Match) {
+              const c2 = colorGroups[activePid][parseInt(p2Match[1], 10)];
+              if (c2) recordHex(c2);
+            }
+            if (p3Match) {
+              const c3 = colorGroups[activePid][parseInt(p3Match[1], 10)];
+              if (c3) recordHex(c3);
+            }
+            continue;
+          }
+
+          hasUnpaintedTriangle = true;
+        }
+
+        if (hasUnpaintedTriangle) {
+          if (objDefaultGroupColor) {
+            recordHex(objDefaultGroupColor);
+          } else if (palette.length > 0 || explicitModelSettingsExtruders.size > 0) {
+            recordSlot(objExt);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // Also include any distinct extruders explicitly assigned in model_settings.config
+  // (covers cases where part IDs in model_settings don't directly match mesh object IDs)
+  if (explicitModelSettingsExtruders.size > 1) {
+    for (const ext of explicitModelSettingsExtruders) {
+      recordSlot(ext);
+    }
+  }
+
+  const colorCount = Math.max(1, usedColorKeys.size);
+  return {
+    isMultiColor: colorCount > 1,
+    colorCount,
+    colors: Array.from(usedHexSet)
+  };
+}
+
+/**
  * 3MF volume calculation via JSZip & 3D model XML / slicer metadata.
  */
 async function calculate3MFGeometry(filePath, density, infillFactor) {
   if (!JSZipModule) {
-    return { volumeCm3: 0, weightGrams: 0, triangles: 0 };
+    return { volumeCm3: 0, weightGrams: 0, triangles: 0, isMultiColor: false, colorCount: 1, detectedColors: [] };
   }
 
   const buf = fs.readFileSync(filePath);
   const zip = await JSZipModule.loadAsync(buf);
 
-  let isMultiColor = false;
+  const colorAnalysis = await analyze3MFColors(zip);
+  const { isMultiColor, colorCount, colors: detectedColors } = colorAnalysis;
 
   // 1. Check if Bambu / Orca / Prusa slicer metadata already has exact sliced weight!
   for (const name of Object.keys(zip.files)) {
@@ -152,20 +479,6 @@ async function calculate3MFGeometry(filePath, density, infillFactor) {
       try {
         const text = await zip.files[name].async('text');
 
-        // Check for multiple filament colors or multiple extruders in metadata
-        const colorMatches = text.match(/\"filament_colour\":\s*\[(.*?)\]/s);
-        if (colorMatches) {
-          try {
-            const parsedColors = JSON.parse('[' + colorMatches[1] + ']');
-            if (Array.isArray(parsedColors) && parsedColors.length > 1) {
-              isMultiColor = true;
-            }
-          } catch {}
-        }
-        if (!isMultiColor && text.match(/<metadata\s+key=["']extruder["']\s+value=["']([2-9]|\d{2,})["']/i)) {
-          isMultiColor = true;
-        }
-
         // Check for sliced weight e.g. weight="42.5" or used_filament_g="42.5" or "weight": 42.5
         const wMatch = text.match(/used_filament_g[":=\s]+([0-9.]+)/i) || 
                        text.match(/weight[":=\s]+([0-9.]+)/i);
@@ -176,7 +489,9 @@ async function calculate3MFGeometry(filePath, density, infillFactor) {
             volumeCm3: parseFloat(approxVol.toFixed(2)),
             weightGrams: parseFloat(directWeight.toFixed(1)),
             triangles: 0,
-            isMultiColor
+            isMultiColor,
+            colorCount,
+            detectedColors
           };
         }
       } catch {}
@@ -192,16 +507,6 @@ async function calculate3MFGeometry(filePath, density, infillFactor) {
   for (const modelFile of modelFiles) {
     try {
       const xml = await modelFile.async('text');
-
-      if (!isMultiColor && (
-        xml.includes('<m:colorgroup') || 
-        xml.includes('<basematerials') || 
-        xml.includes('<m:multiproperties') ||
-        (xml.match(/<color\s+color=/g) || []).length > 1 ||
-        (xml.match(/pid=["'][^"']+["']/g) || []).length > 1
-      )) {
-        isMultiColor = true;
-      }
 
       const vMatches = [...xml.matchAll(/<vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^"]+)"/g)];
       const tMatches = [...xml.matchAll(/<triangle\s+v1="([^"]+)"\s+v2="([^"]+)"\s+v3="([^"]+)"/g)];
@@ -239,20 +544,22 @@ async function calculate3MFGeometry(filePath, density, infillFactor) {
       volumeCm3: parseFloat(volumeCm3.toFixed(2)),
       weightGrams: parseFloat(weightGrams.toFixed(1)),
       triangles: totalTriangles,
-      isMultiColor
+      isMultiColor,
+      colorCount,
+      detectedColors
     };
   }
 
-  return { volumeCm3: 0, weightGrams: 0, triangles: 0, isMultiColor };
+  return { volumeCm3: 0, weightGrams: 0, triangles: 0, isMultiColor, colorCount, detectedColors };
 }
 
 /**
- * Updates geometry and weight for a specific project in SQLite.
+ * Updates geometry, weight and 3MF color count for a specific project in SQLite.
  */
-export async function updateProjectGeometry(projectId) {
+export async function updateProjectGeometry(projectId, { syncMulticolor = false } = {}) {
   try {
     const { db } = await import('../db.js');
-    const project = db.prepare('SELECT id, filament_type, is_multicolor FROM projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, filament_type, is_multicolor, color_count FROM projects WHERE id = ?').get(projectId);
     if (!project) return;
 
     // Load material settings
@@ -270,12 +577,18 @@ export async function updateProjectGeometry(projectId) {
     let totalVolume = 0;
     let totalWeight = 0;
     let detectedMultiColor = false;
+    let maxColorCount = 1;
+    let has3MF = false;
 
     for (const f of files) {
       if (!f.file_path || !fs.existsSync(f.file_path)) continue;
+      if (f.file_path.toLowerCase().endsWith('.3mf')) has3MF = true;
       const geo = await calculateFileGeometry(f.file_path, project.filament_type, density, infillFactor);
       if (geo.isMultiColor) {
         detectedMultiColor = true;
+      }
+      if (typeof geo.colorCount === 'number' && geo.colorCount > maxColorCount) {
+        maxColorCount = geo.colorCount;
       }
       if (geo.volumeCm3 > 0 || geo.weightGrams > 0) {
         totalVolume += geo.volumeCm3;
@@ -293,9 +606,15 @@ export async function updateProjectGeometry(projectId) {
       params.push(parseFloat(totalVolume.toFixed(2)), parseFloat(totalWeight.toFixed(1)));
     }
 
-    // If multi-color was detected in 3MF files and project is not already set to multicolor
-    if (detectedMultiColor && !project.is_multicolor) {
-      updates.push('is_multicolor = 1');
+    if (has3MF) {
+      updates.push('color_count = ?');
+      params.push(maxColorCount);
+
+      if (detectedMultiColor && !project.is_multicolor) {
+        updates.push('is_multicolor = 1');
+      } else if (syncMulticolor && !detectedMultiColor && project.is_multicolor) {
+        updates.push('is_multicolor = 0');
+      }
     }
 
     if (updates.length > 0) {

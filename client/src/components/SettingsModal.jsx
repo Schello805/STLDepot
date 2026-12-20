@@ -577,10 +577,10 @@ export default function SettingsModal({
             onClick={handleRecalculate}
             disabled={recalculating}
             className="w-full sm:w-auto flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-xs font-medium transition active:scale-95 disabled:opacity-50"
-            title="Berechnet das 3D-Volumen und Gewicht aller gespeicherten Modelle mit den aktuellen Parametern neu"
+            title="Berechnet 3D-Volumen, Gewicht und 3MF-Farbanalyse (Farbanzahl & Mehrfarbigkeit) aller gespeicherten Modelle neu"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${recalculating ? 'animate-spin' : ''}`} />
-            <span>{recalculating ? 'Berechne Modelle...' : 'Alle Modellgewichte neu berechnen'}</span>
+            <span>{recalculating ? 'Analysiere Modelle...' : 'Gewichte & 3MF-Farben neu berechnen'}</span>
           </button>
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto">

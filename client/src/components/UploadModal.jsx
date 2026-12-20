@@ -66,6 +66,9 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   const [filamentType, setFilamentType] = useState('PLA');
   const [filamentColor, setFilamentColor] = useState('#38bdf8');
   const [isMultiColor, setIsMultiColor] = useState(false);
+  const [detectedColorCount, setDetectedColorCount] = useState(1);
+  const [detectedColors, setDetectedColors] = useState([]);
+  const [is3MFAnalyzed, setIs3MFAnalyzed] = useState(false);
   const [infill, setInfill] = useState(15);
   const [printTime, setPrintTime] = useState('');
   const [nozzleSize, setNozzleSize] = useState(0.4);
@@ -244,14 +247,26 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     try {
       const buffer = await file.arrayBuffer();
       let geom;
+      let resolvedPreviewColor = filamentColor;
       if (file.name.toLowerCase().endsWith('.3mf')) {
         geom = await parse3MF(buffer);
-        const hasColors = geom.hasAttribute('color') || !!geom.userData?.hasVertexColors || (geom.userData?.filamentColors && geom.userData.filamentColors.length > 1);
-        if (hasColors) {
-          setIsMultiColor(true);
+        const count = geom.userData?.colorCount || 1;
+        const usedCols = geom.userData?.usedColors || [];
+        const isMulti = Boolean(geom.userData?.isMultiColor);
+        setDetectedColorCount(count);
+        setDetectedColors(usedCols);
+        setIs3MFAnalyzed(true);
+        setIsMultiColor(isMulti);
+        if (!isMulti && geom.userData?.primaryColor) {
+          resolvedPreviewColor = geom.userData.primaryColor;
+          setFilamentColor(geom.userData.primaryColor);
         }
       } else {
         geom = parseSTL(buffer);
+        setDetectedColorCount(1);
+        setDetectedColors([]);
+        setIs3MFAnalyzed(false);
+        setIsMultiColor(false);
       }
 
       centerAndAlignGeometry(geom);
@@ -266,9 +281,9 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
           meshRef.current.material.dispose();
         }
 
-        const hasColors = geom.hasAttribute('color') || !!geom.userData?.hasVertexColors || (geom.userData?.filamentColors && geom.userData.filamentColors.length > 1);
+        const hasColors = geom.hasAttribute('color') && Boolean(geom.userData?.hasVertexColors);
         const material = new THREE.MeshStandardMaterial({
-          color: hasColors ? 0xffffff : new THREE.Color(filamentColor),
+          color: hasColors ? 0xffffff : new THREE.Color(resolvedPreviewColor),
           vertexColors: hasColors,
           metalness: 0.2,
           roughness: 0.45
@@ -577,6 +592,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
       formData.append('filament_type', filamentType);
       formData.append('filament_color', filamentColor);
       formData.append('is_multicolor', isMultiColor ? 1 : 0);
+      formData.append('color_count', isMultiColor ? Math.max(2, detectedColorCount) : 1);
       formData.append('infill_percentage', infill);
       formData.append('print_time_minutes', parseInt(printTime, 10) || 0);
       formData.append('nozzle_size', nozzleSize);
@@ -1082,10 +1098,39 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
               <div className="flex items-center gap-2.5">
                 <Palette className="w-4 h-4 text-amber-400 shrink-0" />
                 <div>
-                  <span className="text-xs font-semibold text-slate-200 block flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-slate-200 flex items-center flex-wrap gap-1.5">
                     Mehrfarbdruck (3MF / Farbwechsel-Zuschlag)
+                    {is3MFAnalyzed && detectedColorCount > 1 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-mono font-medium">
+                        {detectedColorCount} Farben erkannt
+                        {detectedColors.length > 0 && (
+                          <span className="inline-flex items-center gap-0.5 ml-0.5">
+                            {detectedColors.slice(0, 6).map((hex, i) => (
+                              <span
+                                key={i}
+                                className="w-2.5 h-2.5 rounded-full border border-white/50"
+                                style={{ backgroundColor: hex }}
+                                title={hex}
+                              />
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {is3MFAnalyzed && detectedColorCount <= 1 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded font-mono font-medium">
+                        1 Farbe erkannt (Einfarbig)
+                        {detectedColors[0] && (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/50"
+                            style={{ backgroundColor: detectedColors[0] }}
+                            title={detectedColors[0]}
+                          />
+                        )}
+                      </span>
+                    )}
                     {isMultiColor && (
-                      <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.2 rounded font-mono font-medium">
+                      <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-mono font-medium">
                         +10% aktiv
                       </span>
                     )}

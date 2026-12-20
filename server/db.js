@@ -100,6 +100,9 @@ export function initDB() {
   if (!projectCols.includes('is_multicolor')) {
     db.exec(`ALTER TABLE projects ADD COLUMN is_multicolor INTEGER DEFAULT 0`);
   }
+  if (!projectCols.includes('color_count')) {
+    db.exec(`ALTER TABLE projects ADD COLUMN color_count INTEGER DEFAULT 1`);
+  }
 
   // Seed default material settings if not set
   const existingSettings = db.prepare('SELECT value FROM settings WHERE key = ?').get('material_settings');
