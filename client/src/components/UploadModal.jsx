@@ -292,18 +292,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
         sceneRef.current.add(mesh);
         meshRef.current = mesh;
 
-        // Auto position camera
-        const bbox = geom.boundingBox;
-        const size = new THREE.Vector3();
-        bbox.getSize(size);
-        const maxDim = Math.max(size.x, size.y, size.z, 20);
-        const dist = maxDim * 2.2;
-        targetLookAtRef.current.set(0, 0, size.z / 2);
-
-        if (cameraRef.current) {
-          cameraRef.current.position.set(dist * 0.9, dist * 0.8, dist * 1.1);
-          cameraRef.current.lookAt(targetLookAtRef.current);
-        }
+        setCameraView('iso');
       }
     } catch (err) {
       console.error('Error loading 3D preview:', err);
@@ -478,25 +467,20 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   const setCameraView = (view) => {
     if (!cameraRef.current || !meshRef.current) return;
     const bbox = new THREE.Box3().setFromObject(meshRef.current);
-    const size = new THREE.Vector3();
-    bbox.getSize(size);
-    const maxDim = Math.max(size.x, size.y, size.z, 20);
-    const dist = maxDim * 2.2;
-    const center = targetLookAtRef.current;
-
-    switch (view) {
-      case 'top':
-        cameraRef.current.position.set(0, 0, dist * 1.5);
-        break;
-      case 'front':
-        cameraRef.current.position.set(0, -dist * 1.5, center.z);
-        break;
-      case 'iso':
-      default:
-        cameraRef.current.position.set(dist * 0.9, dist * 0.8, dist * 1.1);
-        break;
-    }
-    cameraRef.current.lookAt(center);
+    const camera = cameraRef.current;
+    const center = bbox.getCenter(targetLookAtRef.current);
+    const radius = Math.max(bbox.getBoundingSphere(new THREE.Sphere()).radius, 0.1);
+    // Fit the model in the narrower dimension, leaving space for the controls.
+    const halfAngle = THREE.MathUtils.degToRad(camera.fov / 2);
+    const distance = radius / Math.sin(Math.atan(Math.tan(halfAngle) * Math.min(camera.aspect, 1) * 0.74));
+    camera.far = Math.max(2000, distance + radius * 2);
+    camera.updateProjectionMatrix();
+    camera.up.set(0, 0, 1);
+    if (view === 'top') camera.position.set(0, -0.0001, 1);
+    else if (view === 'front') camera.position.set(0, -1, 0);
+    else camera.position.set(0.9, 0.8, 1.1);
+    camera.position.setLength(distance).add(center);
+    camera.lookAt(center);
   };
 
   const handleAddTag = () => {
@@ -630,7 +614,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
       <div 
-        className="relative w-full max-w-3xl max-h-[calc(100dvh-1rem)] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col"
+        className="relative w-full max-w-6xl max-h-[calc(100dvh-1rem)] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -911,12 +895,12 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
               </div>
 
               {/* INTERACTIVE 3D VIEWPORT */}
-              <div className="relative h-40 rounded-2xl bg-slate-950 border border-cyan-500/30 overflow-hidden shadow-2xl flex flex-col group select-none touch-none">
+              <div className="relative h-[clamp(16rem,44dvh,30rem)] rounded-2xl bg-slate-950 border border-cyan-500/30 overflow-hidden shadow-2xl flex flex-col group select-none touch-none">
                 
                 {/* 3D WebGL Canvas */}
                 <div
                   ref={canvasContainerRef}
-                  className="w-full h-full cursor-grab active:cursor-grabbing flex-1"
+                  className="w-full h-full min-h-0 cursor-grab active:cursor-grabbing flex-1"
                   onMouseDown={handleMouseDown}
                   onMouseMove={handleMouseMove}
                   onMouseUp={handleMouseUp}
@@ -997,7 +981,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
                   </div>
                 )}
 
-                <div className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700 text-[10px] text-slate-400 pointer-events-none">
+                <div className="hidden xl:block absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700 text-[10px] text-slate-400 pointer-events-none">
                   🖱️ Maus: Drehen / Zoomen
                 </div>
 
