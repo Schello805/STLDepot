@@ -64,6 +64,7 @@ describe('API Routes Integration & Security Suite', () => {
     });
     const form = new FormData();
     appendUploadFiles(form, files);
+    form.append('titles', JSON.stringify(['Baum', 'Josef der Ältere']));
     const result = await fetch(baseUrl + '/api/models/batch', { method: 'POST', body: form });
     const { projects } = await result.json();
     try {
@@ -72,6 +73,7 @@ describe('API Routes Integration & Security Suite', () => {
       const { data } = await response.json();
       assert.ok(!data.some(model => model.id === projects[0].id));
       const found = data.find(model => model.id === projects[1].id);
+      assert.equal(found.title, 'Josef der Ältere');
       assert.equal(found.files[0].source_folder, root.name + '/Figuren');
     } finally {
       for (const project of projects) {

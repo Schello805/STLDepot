@@ -1,3 +1,21 @@
+export const RULE_KEY = 'stldepot.importRules.v1';
+
+export function readImportRules() {
+  try {
+    const rules = JSON.parse(localStorage.getItem(RULE_KEY));
+    if (Array.isArray(rules)) return rules.filter(r => typeof r?.find === 'string' && typeof r.replace === 'string');
+  } catch { /* Storage can be disabled. */ }
+  return [];
+}
+
+export function importTitle(filename, rules) {
+  let name = filename.replace(/\.(stl|3mf|gcode|bgcode|zip|png|jpe?g|webp)$/i, '');
+  for (const rule of rules) {
+    if (rule.find) name = name.replaceAll(rule.find, () => rule.replace);
+  }
+  return formatBaseName(name) || formatTitleFromFilename(filename) || 'Modell';
+}
+
 /**
  * Utility functions for formatting strings and titles with full Unicode / Umlaut support.
  */
@@ -18,7 +36,10 @@
 export function formatTitleFromFilename(rawName) {
   if (!rawName || typeof rawName !== 'string') return '';
   // Strip known file extensions
-  const baseName = rawName.replace(/\.[a-zA-Z0-9]+$/, '');
+  return formatBaseName(rawName.replace(/\.[a-zA-Z0-9]+$/, ''));
+}
+
+function formatBaseName(baseName) {
   const cleaned = baseName
     .replace(/[_-]+/g, ' ')
     .trim();

@@ -20,24 +20,24 @@ import {
   RotateCw,
   Box,
   RefreshCw,
-  Maximize2,
+  Maximize2, Minimize2, ChevronLeft, ChevronRight,
   Globe,
   Link2,
   ExternalLink
 } from 'lucide-react';
 import { 
-  parseSTL, 
+  fitPreview, previewBackground, parseSTL,
   parse3MF, 
   centerAndAlignGeometry, 
   analyzeGeometry, 
   generateThumbnailSnapshot 
 } from '../utils/threeUtils';
-import { formatTitleFromFilename } from '../utils/formatUtils';
+import { importTitle, readImportRules, RULE_KEY } from '../utils/formatUtils';
 import { appendUploadFiles, readDroppedFiles } from '../utils/dropFiles';
 import confetti from 'canvas-confetti';
 import FilamentColorPicker from './FilamentColorPicker';
 
-export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [] }) {
+export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [], previewOnly = false }) {
   const [files, setFiles] = useState(initialFiles);
   const [uploadMode, setUploadMode] = useState(initialFiles.length > 1 ? 'batch' : 'single'); // 'single', 'batch', 'assembly'
 
@@ -54,7 +54,30 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   }, []);
   
   // Basic metadata
-  const [title, setTitle] = useState(initialFiles[0] ? formatTitleFromFilename(initialFiles[0].name) : '');
+  const [rules, setRules] = useState(readImportRules);
+  const [customTitle, setTitle] = useState(null);
+  const title = customTitle ?? (files.length ? importTitle(files[0].name, rules) : '');
+  const [selected, select] = useState(null);
+  const [expanded, expand] = useState(false);
+  const rotateRef = useRef(false);
+  const [storageError, setStorageError] = useState(false);
+
+  function updateRules(next) {
+    setRules(next);
+    try {
+      localStorage.setItem(RULE_KEY, JSON.stringify(next));
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  }
+
+  useEffect(() => {
+    if (!expanded) return;
+    const escape = event => {
+      if (event.key === 'Escape') expand(false);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [expanded]);
   const [category, setCategory] = useState('Deko & Haushalt');
   const [author, setAuthor] = useState('');
   
@@ -157,11 +180,16 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   ];
 
   const filamentOptions = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU / Flex', 'PCTG', 'Nylon / PA', 'PC', 'Resin'];
-  const previewFile = files.find(file => /\.(stl|3mf)$/i.test(file.name));
+  const models = files.filter(file => /\.(stl|3mf)$/i.test(file.name));
+  const index = Math.max(0, models.indexOf(selected));
+  const previewFile = models[index];
+  const shown = previewFile || files[0];
+  const hasPreview = Boolean(previewFile);
+  useEffect(() => { rotateRef.current = autoRotate; }, [autoRotate]);
 
   // Initialize Three.js interactive canvas in modal
   useEffect(() => {
-    if (!canvasContainerRef.current) return;
+    if (!canvasContainerRef.current || !hasPreview) return;
 
     const container = canvasContainerRef.current;
     const width = container.clientWidth || 500;
@@ -206,7 +234,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
 
     const animate = () => {
       animFrameRef.current = requestAnimationFrame(animate);
-      if (autoRotate && meshRef.current) {
+      if (rotateRef.current && meshRef.current) {
         meshRef.current.rotation.z += 0.012;
       }
       renderer.render(scene, camera);
@@ -217,17 +245,24 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
       if (!container || !renderer || !camera) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      if (!w || !h) return;
+      const scale = Math.min(1, camera.aspect) / Math.min(1, w / h);
+      const target = targetLookAtRef.current;
+      camera.position.sub(target).multiplyScalar(scale).add(target);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
-    window.addEventListener('resize', handleResize);
-
-    // The canvas now exists, including when files were supplied by a global drop.
-    if (previewFile) load3DFileIntoCanvas(previewFile);
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(container);
+    container.addEventListener('wheel', handleWheel, { passive: false });
 
     return () => {
-      window.removeEventListener('resize', handleResize);
+      observer.disconnect();
+      container.removeEventListener('wheel', handleWheel);
+      grid.dispose();
+      rendererRef.current = null;
+      sceneRef.current = null;
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       if (renderer) {
         renderer.dispose();
@@ -238,35 +273,55 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
         } catch (e) {}
       }
     };
-  }, [previewFile, activeSourceTab]);
+  }, [hasPreview, activeSourceTab]);
+
+  useEffect(() => {
+    if (!previewFile || !sceneRef.current) return;
+    const controller = new AbortController();
+    setCurrentGeometry(null);
+    setPreviewStats(null);
+    load3DFileIntoCanvas(previewFile, controller.signal);
+    return () => {
+      controller.abort();
+      const mesh = meshRef.current;
+      if (mesh) {
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+        meshRef.current = null;
+      }
+    };
+  }, [previewFile, activeSourceTab, uploadMode]);
 
   // Load geometry into Three.js canvas
-  const load3DFileIntoCanvas = async (file) => {
+  const load3DFileIntoCanvas = async (file, signal) => {
     setIsParsing3D(true);
     setError(null);
     try {
       const buffer = await file.arrayBuffer();
+      if (signal.aborted) return;
       let geom;
       let resolvedPreviewColor = filamentColor;
       if (file.name.toLowerCase().endsWith('.3mf')) {
         geom = await parse3MF(buffer);
+        if (signal.aborted) { geom.dispose(); return; }
         const count = geom.userData?.colorCount || 1;
         const usedCols = geom.userData?.usedColors || [];
         const isMulti = Boolean(geom.userData?.isMultiColor);
         setDetectedColorCount(count);
         setDetectedColors(usedCols);
         setIs3MFAnalyzed(true);
-        setIsMultiColor(isMulti);
+        if (uploadMode !== 'batch') setIsMultiColor(isMulti);
         if (!isMulti && geom.userData?.primaryColor) {
           resolvedPreviewColor = geom.userData.primaryColor;
-          setFilamentColor(geom.userData.primaryColor);
+          if (uploadMode !== 'batch') setFilamentColor(geom.userData.primaryColor);
         }
       } else {
         geom = parseSTL(buffer);
         setDetectedColorCount(1);
         setDetectedColors([]);
         setIs3MFAnalyzed(false);
-        setIsMultiColor(false);
+        if (uploadMode !== 'batch') setIsMultiColor(false);
       }
 
       centerAndAlignGeometry(geom);
@@ -275,11 +330,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
       setCurrentGeometry(geom);
 
       if (sceneRef.current) {
-        if (meshRef.current) {
-          sceneRef.current.remove(meshRef.current);
-          meshRef.current.geometry.dispose();
-          meshRef.current.material.dispose();
-        }
+        sceneRef.current.background = previewBackground(geom, resolvedPreviewColor);
 
         const hasColors = geom.hasAttribute('color') && Boolean(geom.userData?.hasVertexColors);
         const material = new THREE.MeshStandardMaterial({
@@ -292,17 +343,18 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
         sceneRef.current.add(mesh);
         meshRef.current = mesh;
 
-        setCameraView('iso');
+        setCameraView('auto');
       }
     } catch (err) {
+      if (signal.aborted) return;
       console.error('Error loading 3D preview:', err);
       setError(`3D-Vorschau Fehler: ${err.message || 'Datei konnte nicht gelesen werden'}`);
     } finally {
-      setIsParsing3D(false);
+      if (!signal.aborted) setIsParsing3D(false);
     }
   };
 
-  const handleFileChange = async (newFiles) => {
+  const handleFileChange = (newFiles) => {
     const validFiles = Array.from(newFiles);
     if (validFiles.length === 0) return;
 
@@ -311,33 +363,27 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     if (validFiles.length > 1 || files.length + validFiles.length > 1) {
       setUploadMode('batch');
     }
-
-    if (!title && validFiles[0]) {
-      const formattedTitle = formatTitleFromFilename(validFiles[0].name);
-      setTitle(formattedTitle);
-    }
-
   };
 
   // Update mesh color in real-time
   const handleColorChange = (newColor) => {
     setFilamentColor(newColor);
     if (meshRef.current) {
-      meshRef.current.material.color.set(newColor);
+      const mesh = meshRef.current;
+      if (!mesh.material.vertexColors) mesh.material.color.set(newColor);
+      sceneRef.current.background = previewBackground(mesh.geometry, newColor);
     }
   };
 
   const removeFile = (index) => {
     const remaining = files.filter((_, i) => i !== index);
     setFiles(remaining);
+    if (!remaining.length) setTitle(null);
+    setIsParsing3D(false);
     if (remaining.length === 0) {
       setPreviewStats(null);
       setCurrentGeometry(null);
       setUploadMode('single');
-      if (meshRef.current && sceneRef.current) {
-        sceneRef.current.remove(meshRef.current);
-        meshRef.current = null;
-      }
     } else if (remaining.length === 1) {
       setUploadMode('single');
     }
@@ -348,7 +394,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     if (gridRef.current) {
       gridRef.current.visible = showGrid;
     }
-  }, [showGrid]);
+  }, [showGrid, hasPreview, activeSourceTab]);
 
   // Custom Mouse/Touch Orbit Controls
   const handleMouseDown = (e) => {
@@ -467,20 +513,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   const setCameraView = (view) => {
     if (!cameraRef.current || !meshRef.current) return;
     const bbox = new THREE.Box3().setFromObject(meshRef.current);
-    const camera = cameraRef.current;
-    const center = bbox.getCenter(targetLookAtRef.current);
-    const radius = Math.max(bbox.getBoundingSphere(new THREE.Sphere()).radius, 0.1);
-    // Fit the model in the narrower dimension, leaving space for the controls.
-    const halfAngle = THREE.MathUtils.degToRad(camera.fov / 2);
-    const distance = radius / Math.sin(Math.atan(Math.tan(halfAngle) * Math.min(camera.aspect, 1) * 0.74));
-    camera.far = Math.max(2000, distance + radius * 2);
-    camera.updateProjectionMatrix();
-    camera.up.set(0, 0, 1);
-    if (view === 'top') camera.position.set(0, -0.0001, 1);
-    else if (view === 'front') camera.position.set(0, -1, 0);
-    else camera.position.set(0.9, 0.8, 1.1);
-    camera.position.setLength(distance).add(center);
-    camera.lookAt(center);
+    fitPreview(cameraRef.current, bbox, targetLookAtRef.current, view);
   };
 
   const handleAddTag = () => {
@@ -515,9 +548,9 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     try {
       // Capture high-res snapshot from current 3D perspective
       let thumbnailDataUrl = '';
-      if (rendererRef.current) {
+      if (uploadMode !== 'batch' && rendererRef.current && meshRef.current) {
         thumbnailDataUrl = rendererRef.current.domElement.toDataURL('image/png');
-      } else if (currentGeometry) {
+      } else if (uploadMode !== 'batch' && currentGeometry && meshRef.current) {
         thumbnailDataUrl = await generateThumbnailSnapshot(currentGeometry, filamentColor, 600, 450);
       }
 
@@ -537,6 +570,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
           formData.append('is_multicolor', isMultiColor ? 1 : 0);
           formData.append('tags', JSON.stringify(tags));
 
+          formData.append('titles', JSON.stringify(chunk.map(file => importTitle(file.name, rules))));
           appendUploadFiles(formData, chunk);
 
           const res = await fetch('/api/models/batch', {
@@ -610,6 +644,129 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
       setUploading(false);
     }
   };
+
+  const viewport = hasPreview && (
+    <div className={expanded ? 'fixed inset-0 z-[100] bg-slate-950 flex flex-col p-2 gap-2' : 'space-y-2'}>
+      {models.length > 1 && (
+        <div className="flex items-center gap-2 text-xs">
+          <button type="button" aria-label="Vorheriges Modell" className="p-2 rounded-lg bg-slate-800" onClick={() => select(models[(index + models.length - 1) % models.length])}><ChevronLeft size={16} /></button>
+          <select aria-label="Modell auswählen" className="min-w-0 flex-1 p-2 bg-slate-950 rounded-lg border border-slate-700" value={index} onChange={e => select(models[Number(e.target.value)])}>
+            {models.map((file, i) => <option key={i} value={i}>{i + 1} / {models.length} · {file.name}</option>)}
+          </select>
+          <button type="button" aria-label="Nächstes Modell" className="p-2 rounded-lg bg-slate-800" onClick={() => select(models[(index + 1) % models.length])}><ChevronRight size={16} /></button>
+        </div>
+      )}
+    <div className={`relative ${expanded ? 'flex-1 min-h-0' : 'h-[clamp(16rem,44dvh,30rem)]'} rounded-2xl bg-slate-950 border border-cyan-500/30 overflow-hidden shadow-2xl flex flex-col group select-none touch-none`}>
+
+      {/* 3D WebGL Canvas */}
+      <div
+        ref={canvasContainerRef}
+        onDoubleClick={() => expand(!expanded)}
+        className="w-full h-full min-h-0 cursor-grab active:cursor-grabbing flex-1"
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onContextMenu={(e) => e.preventDefault()}
+      />
+
+      <button type="button" aria-label={expanded ? 'Vollbild verlassen' : 'Vollbild'} title={expanded ? 'Vollbild verlassen (Esc)' : 'Vollbild (Doppelklick)'} onClick={() => expand(!expanded)}
+        className="absolute right-2.5 top-2.5 z-20 rounded-xl border border-slate-600 bg-slate-900/90 p-2 text-cyan-300">
+        {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+      </button>
+      {/* Parsing / Loading Overlay */}
+      {isParsing3D && (
+        <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center text-cyan-300 z-20 space-y-3">
+          <div className="w-10 h-10 border-3 border-cyan-500/20 border-t-cyan-400 rounded-full animate-spin" />
+          <div className="text-center">
+            <p className="text-xs font-semibold">3D-Geometrie wird geladen...</p>
+            <p className="text-[10px] text-slate-500 mt-0.5">Parse STL/3MF Geometrie & erstelle Vorschau</p>
+          </div>
+        </div>
+      )}
+
+      {/* Top Floating Controls */}
+      {!isParsing3D && (
+        <div className="absolute top-2.5 left-2.5 right-12 flex flex-wrap gap-1 items-center justify-between pointer-events-none z-10">
+          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 pointer-events-auto shadow-md">
+            <button
+              type="button"
+              onClick={() => setCameraView('iso')}
+              className="px-2 py-0.5 text-[11px] font-medium rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
+            >
+              ISO
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraView('top')}
+              className="px-2 py-0.5 text-[11px] font-medium rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
+            >
+              Drauf
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraView('front')}
+              className="px-2 py-0.5 text-[11px] font-medium rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
+            >
+              Vorne
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setShowGrid(!showGrid)}
+              className={`p-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 transition ${showGrid ? 'text-cyan-400 bg-cyan-950/60 border-cyan-500/60' : 'text-slate-400 hover:text-white'}`}
+              title="Druckbett Gitter ein-/ausblenden"
+            >
+              <Layers className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoRotate(!autoRotate)}
+              className={`p-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 transition ${autoRotate ? 'text-cyan-400 bg-cyan-950/60 border-cyan-500/60' : 'text-slate-400 hover:text-white'}`}
+              title="Auto-Drehung"
+            >
+              <RotateCw className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Dimension Stats Overlay */}
+      {previewStats && !isParsing3D && (
+        <div className="absolute bottom-2.5 left-2.5 px-3 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-md border border-slate-800 text-[11px] font-mono text-cyan-300 pointer-events-none flex items-center gap-2 shadow-md">
+          <Box className="w-3.5 h-3.5 text-cyan-400" />
+          <span>{previewStats.dimensions.x} × {previewStats.dimensions.y} × {previewStats.dimensions.z} mm</span>
+          <span className="text-slate-500">|</span>
+          <span className="text-slate-300">{previewStats.volumeCm3} cm³</span>
+        </div>
+      )}
+
+      <div className="hidden 2xl:block absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700 text-[10px] text-slate-400 pointer-events-none">
+        🖱️ Maus: Drehen / Zoomen
+      </div>
+
+    </div>
+    </div>
+  );
+
+  if (previewOnly) return (
+    <div className="fixed inset-0 z-[60] bg-slate-950/90 flex items-center justify-center p-4">
+      <div className="w-full max-w-4xl bg-slate-900 rounded-2xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="truncate">{shown && importTitle(shown.name, rules)}</h2>
+          <button type="button" className="text-sm text-cyan-300 shrink-0" onClick={onClose}>Zurück zum Ordner</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {viewport || <p>Keine STL- oder 3MF-Datei für die Vorschau.</p>}
+      </div>
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
@@ -865,8 +1022,8 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
               <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 px-3.5 bg-slate-950/80 rounded-2xl border border-slate-800 text-xs">
                 <div className="flex items-center gap-2 truncate">
                   <FileBox className="w-4 h-4 text-cyan-400 shrink-0" />
-                  <span className="text-slate-100 font-semibold truncate">{files[0].name}</span>
-                  <span className="text-slate-500 font-mono text-[10px]">({(files[0].size / 1024).toFixed(0)} KB)</span>
+                  <span className="text-slate-100 font-semibold truncate">{shown.name}</span>
+                  <span className="text-slate-500 font-mono text-[10px]">({(shown.size / 1024).toFixed(0)} KB)</span>
                   {files.length > 1 && (
                     <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 text-[10px] font-bold">
                       +{files.length - 1} weitere
@@ -885,7 +1042,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
                   </button>
                   <button
                     type="button"
-                    onClick={() => removeFile(0)}
+                    onClick={() => removeFile(files.indexOf(shown))}
                     className="p-1 rounded-lg bg-slate-800 hover:bg-red-950 text-slate-400 hover:text-red-400 transition"
                     title="Datei entfernen"
                   >
@@ -894,98 +1051,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
                 </div>
               </div>
 
-              {/* INTERACTIVE 3D VIEWPORT */}
-              <div className="relative h-[clamp(16rem,44dvh,30rem)] rounded-2xl bg-slate-950 border border-cyan-500/30 overflow-hidden shadow-2xl flex flex-col group select-none touch-none">
-                
-                {/* 3D WebGL Canvas */}
-                <div
-                  ref={canvasContainerRef}
-                  className="w-full h-full min-h-0 cursor-grab active:cursor-grabbing flex-1"
-                  onMouseDown={handleMouseDown}
-                  onMouseMove={handleMouseMove}
-                  onMouseUp={handleMouseUp}
-                  onMouseLeave={handleMouseUp}
-                  onWheel={handleWheel}
-                  onTouchStart={handleTouchStart}
-                  onTouchMove={handleTouchMove}
-                  onTouchEnd={handleTouchEnd}
-                  onContextMenu={(e) => e.preventDefault()}
-                />
-
-                {/* Parsing / Loading Overlay */}
-                {isParsing3D && (
-                  <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center text-cyan-300 z-20 space-y-3">
-                    <div className="w-10 h-10 border-3 border-cyan-500/20 border-t-cyan-400 rounded-full animate-spin" />
-                    <div className="text-center">
-                      <p className="text-xs font-semibold">3D-Geometrie wird geladen...</p>
-                      <p className="text-[10px] text-slate-500 mt-0.5">Parse STL/3MF Geometrie & erstelle Vorschau</p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Top Floating Controls */}
-                {!isParsing3D && (
-                  <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none z-10">
-                    <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 pointer-events-auto shadow-md">
-                      <button 
-                        type="button"
-                        onClick={() => setCameraView('iso')} 
-                        className="px-2 py-0.5 text-[11px] font-medium rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
-                      >
-                        ISO
-                      </button>
-                      <button 
-                        type="button"
-                        onClick={() => setCameraView('top')} 
-                        className="px-2 py-0.5 text-[11px] font-medium rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
-                      >
-                        Drauf
-                      </button>
-                      <button 
-                        type="button"
-                        onClick={() => setCameraView('front')} 
-                        className="px-2 py-0.5 text-[11px] font-medium rounded text-slate-300 hover:text-white hover:bg-slate-800 transition"
-                      >
-                        Vorne
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 pointer-events-auto">
-                      <button
-                        type="button"
-                        onClick={() => setShowGrid(!showGrid)}
-                        className={`p-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 transition ${showGrid ? 'text-cyan-400 bg-cyan-950/60 border-cyan-500/60' : 'text-slate-400 hover:text-white'}`}
-                        title="Druckbett Gitter ein-/ausblenden"
-                      >
-                        <Layers className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAutoRotate(!autoRotate)}
-                        className={`p-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 transition ${autoRotate ? 'text-cyan-400 bg-cyan-950/60 border-cyan-500/60' : 'text-slate-400 hover:text-white'}`}
-                        title="Auto-Drehung"
-                      >
-                        <RotateCw className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Bottom Dimension Stats Overlay */}
-                {previewStats && !isParsing3D && (
-                  <div className="absolute bottom-2.5 left-2.5 px-3 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-md border border-slate-800 text-[11px] font-mono text-cyan-300 pointer-events-none flex items-center gap-2 shadow-md">
-                    <Box className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>{previewStats.dimensions.x} × {previewStats.dimensions.y} × {previewStats.dimensions.z} mm</span>
-                    <span className="text-slate-500">|</span>
-                    <span className="text-slate-300">{previewStats.volumeCm3} cm³</span>
-                  </div>
-                )}
-
-                <div className="hidden xl:block absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700 text-[10px] text-slate-400 pointer-events-none">
-                  🖱️ Maus: Drehen / Zoomen
-                </div>
-
-              </div>
+              {viewport}
             </div>
           )}
 
@@ -1048,6 +1114,30 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                 />
               </div>
+            )}
+
+            {shown && (
+              <details className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-950/60 p-3 text-xs">
+                <summary className="cursor-pointer text-cyan-300 font-semibold">
+                  Namensregeln ({rules.filter(r => r.find).length})
+                  <span className="block mt-1 text-slate-200 break-words">{uploadMode === 'batch' ? importTitle(shown.name, rules) : title}</span>
+                </summary>
+                <p className="mt-2 text-slate-400">Gilt für neue Titel in diesem Browser, von oben nach unten. Groß- und Kleinschreibung beachten. Zum Löschen das Ersatzfeld leer lassen.</p>
+                {rules.map((rule, i) => (
+                  <div className="flex items-center gap-2 mt-2" key={i}>
+                    {['find', 'replace'].map(field => (
+                      <input key={field} className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 p-2"
+                        aria-label={field === 'find' ? 'Suchen' : 'Ersetzen durch'} placeholder={field === 'find' ? 'Suchen' : 'Ersetzen durch'}
+                        value={rule[field]} onChange={e => updateRules(rules.map((r,j) => i === j ? {...r, [field]: e.target.value} : r))}
+                        onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />
+                    ))}
+                    <button type="button" aria-label="Regel entfernen" className="p-1 text-red-300" onClick={() => updateRules(rules.filter((_, j) => i !== j))}><Trash2 size={15}/></button>
+                  </div>
+                ))}
+                <button type="button" className="mt-3 text-cyan-300" onClick={() => updateRules([...rules, {find: '', replace: ''}])}>+ Regel hinzufügen</button>
+                {customTitle !== null && uploadMode !== 'batch' && <button type="button" className="ml-3 text-cyan-300" onClick={() => setTitle(null)}>Automatischen Titel verwenden</button>}
+                {storageError && <p role="alert">Regeln konnten nicht im Browser gespeichert werden.</p>}
+              </details>
             )}
 
             {/* Category */}

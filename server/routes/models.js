@@ -592,10 +592,17 @@ router.post('/batch', upload.array('files', 500), attachSourceFolders, (req, res
     const getTag = db.prepare('SELECT id FROM tags WHERE name = ?');
     const insertProjectTag = db.prepare('INSERT OR IGNORE INTO project_tags (project_id, tag_id) VALUES (?, ?)');
 
+    let titles = [];
+    if (req.body.titles) {
+      try {
+        const values = JSON.parse(req.body.titles);
+        if (Array.isArray(values) && values.length === req.files.length) titles = values;
+      } catch { /* Fall back to the original filenames. */ }
+    }
     const createdProjects = [];
 
     const transaction = db.transaction((files) => {
-      for (const file of files) {
+      for (const [index, file] of files.entries()) {
         file.originalname = fixMulterFilename(file.originalname);
 
         if (duplicate_action === 'skip') {
@@ -616,7 +623,7 @@ router.post('/batch', upload.array('files', 500), attachSourceFolders, (req, res
         const projectId = 'proj_' + crypto.randomBytes(8).toString('hex');
         const fileId = 'file_' + crypto.randomBytes(8).toString('hex');
         const ext = path.extname(file.originalname).toLowerCase();
-        const title = formatTitleFromFilename(file.originalname);
+        const title = (typeof titles[index] === 'string' && titles[index].trim()) || formatTitleFromFilename(file.originalname);
 
         let fileType = 'other';
         if (ext === '.stl') fileType = 'stl';

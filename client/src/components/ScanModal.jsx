@@ -19,6 +19,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import UploadModal from './UploadModal';
 
 export default function ScanModal({ 
   onClose, 
@@ -42,6 +43,7 @@ export default function ScanModal({
   // Native folder selection via browser
   const folderInputRef = useRef(null);
   const [pickedFolderInfo, setPickedFolderInfo] = useState(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   // Trigger scanning server path
   const handleScan = async (e) => {
@@ -156,6 +158,10 @@ export default function ScanModal({
     }
   };
 
+
+  if (previewOpen && pickedFolderInfo) {
+    return <UploadModal previewOnly initialFiles={pickedFolderInfo.stlFiles} onClose={() => setPreviewOpen(false)} />;
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
@@ -404,6 +410,9 @@ export default function ScanModal({
                     )}
                   </div>
 
+                  <button type="button" className="shrink-0 rounded-xl bg-slate-800 px-3 py-2.5 text-cyan-300" onClick={() => setPreviewOpen(true)}>
+                    Modelle ansehen
+                  </button>
                   <button
                     type="button"
                     onClick={handleUploadPickedFolder}

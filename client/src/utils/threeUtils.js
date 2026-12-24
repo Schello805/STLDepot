@@ -698,6 +698,41 @@ export function centerAndAlignGeometry(geometry) {
   return geometry;
 }
 
+export function previewBackground(geometry, color) {
+  const colors = geometry.getAttribute('color');
+  const sample = new THREE.Color(color);
+  let dark = 0, count = 0;
+  const step = Math.max(1, Math.ceil((colors?.count || 1) / 512));
+  for (let i = 0; i < (colors?.count || 1); i += step) {
+    if (colors?.count) sample.fromBufferAttribute(colors, i);
+    if (0.2126 * sample.r + 0.7152 * sample.g + 0.0722 * sample.b < 0.12) dark++;
+    count++;
+  }
+  return new THREE.Color(dark / count >= 0.5 ? 0xcbd5e1 : 0x1e293b);
+}
+
+export function fitPreview(camera, box, center, view = 'auto') {
+  const { x, y, z } = box.getSize(new THREE.Vector3());
+  if (view === 'auto') {
+    if (z < Math.min(x, y) * 0.2) view = 'top';
+    else if (y < Math.min(x, z) * 0.2) view = 'front';
+    else if (x < Math.min(y, z) * 0.2) view = 'side';
+  }
+  box.getCenter(center);
+  const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 0.1);
+  const halfAngle = THREE.MathUtils.degToRad(camera.fov / 2);
+  const distance = radius / Math.sin(Math.atan(Math.tan(halfAngle) * Math.min(camera.aspect, 1) * 0.74));
+  camera.far = Math.max(2000, distance + radius * 2);
+  camera.updateProjectionMatrix();
+  camera.up.set(0, 0, 1);
+  if (view === 'top') camera.position.set(0, -0.0001, 1);
+  else if (view === 'front') camera.position.set(0, -1, 0);
+  else if (view === 'side') camera.position.set(1, 0, 0);
+  else camera.position.set(0.9, 0.8, 1.1);
+  camera.position.setLength(distance).add(center);
+  camera.lookAt(center);
+}
+
 // Shared off-screen WebGL context & render queue to prevent "Too many active WebGL contexts"
 let sharedSnapshotRenderer = null;
 let sharedSnapshotCanvas = null;
@@ -751,7 +786,7 @@ export function generateThumbnailSnapshot(geometry, color = '#38bdf8', width = 4
         const { renderer, canvas } = getSharedSnapshotRenderer(width, height);
 
         const scene = new THREE.Scene();
-        scene.background = new THREE.Color(0x1e293b);
+        scene.background = previewBackground(geometry, geometry.userData?.primaryColor || color);
         const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
 
         const geomClone = geometry.clone();
@@ -786,10 +821,7 @@ export function generateThumbnailSnapshot(geometry, color = '#38bdf8', width = 4
         dirLight2.position.set(-maxDim * 2, maxDim * 1.5, -maxDim * 2);
         scene.add(dirLight2);
 
-        // Camera position
-        const distance = maxDim * 2.2;
-        camera.position.set(distance * 0.9, distance * 0.8, distance * 1.1);
-        camera.lookAt(0, 0, size.z / 2);
+        fitPreview(camera, box, new THREE.Vector3());
 
         renderer.clear();
         renderer.render(scene, camera);

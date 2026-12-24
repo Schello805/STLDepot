@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useDialog } from './context/DialogContext';
-import { formatTitleFromFilename } from './utils/formatUtils';
+import { importTitle, readImportRules } from './utils/formatUtils';
 import { appendUploadFiles, readDroppedFiles } from './utils/dropFiles';
 
 // Helper to auto-reload if dynamic chunk loading fails due to app update
@@ -358,6 +358,7 @@ export default function App() {
   const startFolderUpload = useCallback(async ({ items, isPreserve, folderName, duplicateAction = 'skip' }) => {
     if (!items || items.length === 0) return;
     const total = items.length;
+    const rules = readImportRules();
     let completed = 0;
     let added = 0;
     let skipped = 0;
@@ -381,7 +382,7 @@ export default function App() {
       while (nextIndex < total) {
         const i = nextIndex++;
         const item = items[i];
-        const formattedTitle = formatTitleFromFilename(item.name || 'Modell');
+        const formattedTitle = importTitle(item.name || 'Modell', rules);
 
         setBackgroundUpload(prev => ({
           ...prev,
