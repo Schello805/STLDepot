@@ -667,7 +667,8 @@ router.post('/enrich-descriptions', async (req, res) => {
       extractPrintablesModelId,
       extractThingiverseModelId,
       fetchExternalModelMetadata,
-      searchMakerWorldByMetadata
+      searchMakerWorldByMetadata,
+      isPlaceholderDescription
     } = await import('../utils/metadataExtractor.js');
 
     let thingiverseToken = '';
@@ -686,7 +687,7 @@ router.post('/enrich-descriptions', async (req, res) => {
     let localEnriched = 0;
     let mwErrors = 0;
 
-    const isGenericDesc = (d) => !d || !d.trim() || /^Importiert von /i.test(d.trim()) || /^Direkt-Import via Web/i.test(d.trim());
+    const isGenericDesc = (d) => isPlaceholderDescription(d);
     const isGenericAuthor = (a) => !a || !a.trim() || ['Importiert', 'Unbekannt', 'Web Import', 'Maker', 'Michael Schellenberger'].includes(a.trim());
 
     for (const proj of projects) {

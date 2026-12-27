@@ -4,7 +4,8 @@ import {
   extractFileOriginMetadata,
   extractFolderCompanionMetadata,
   fetchMakerWorldDesign,
-  searchMakerWorldByMetadata
+  searchMakerWorldByMetadata,
+  isPlaceholderDescription
 } from './metadataExtractor.js';
 
 // Load JSZip from client's node_modules if not top-level
@@ -640,7 +641,7 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
         author: extractedMeta.author
       });
     }
-    if (resolvedMwId && ((!project.description || project.description.trim() === '') || !project.source_url)) {
+    if (resolvedMwId && (isPlaceholderDescription(project.description) || !project.source_url)) {
       try {
         const mw = await fetchMakerWorldDesign(resolvedMwId);
         if (mw.description && !extractedMeta.description) extractedMeta.description = mw.description;
@@ -684,7 +685,7 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       updates.push('license = ?');
       params.push(extractedMeta.license);
     }
-    if (extractedMeta.description && (!project.description || project.description.trim() === '')) {
+    if (extractedMeta.description && isPlaceholderDescription(project.description)) {
       updates.push('description = ?');
       params.push(extractedMeta.description);
     }

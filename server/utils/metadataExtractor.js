@@ -15,6 +15,23 @@ try {
 }
 
 /**
+ * Returns true if a project description is empty or only an auto-generated placeholder
+ * from Batch-Import, Folder-Scan, or Web-Import (safe to replace with real 3MF/MakerWorld/Printables metadata).
+ */
+export function isPlaceholderDescription(desc) {
+  if (!desc || typeof desc !== 'string') return true;
+  const trimmed = desc.trim();
+  if (!trimmed) return true;
+  return (
+    /^Batch-Import:/i.test(trimmed) ||
+    /^Automatisch importiert aus:/i.test(trimmed) ||
+    /^Baugruppe aus Ordner\s+["']/i.test(trimmed) ||
+    /^Importiert von /i.test(trimmed) ||
+    /^Direkt-Import via Web/i.test(trimmed)
+  );
+}
+
+/**
  * Decodes common HTML entities and strips tags cleanly into readable plain text / markdown-like paragraphs.
  */
 export function htmlToCleanText(rawHtml, maxLength = 4000) {

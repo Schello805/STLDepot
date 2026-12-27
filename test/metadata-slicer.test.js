@@ -11,7 +11,8 @@ import {
   extractMakerWorldModelId,
   extractPrintablesModelId,
   extractThingiverseModelId,
-  extractFileOriginMetadata
+  extractFileOriginMetadata,
+  isPlaceholderDescription
 } from '../server/utils/metadataExtractor.js';
 
 describe('metadataExtractor - Origin, MakerWorld & ASCII Slicer Filenames', () => {
@@ -44,6 +45,14 @@ describe('metadataExtractor - Origin, MakerWorld & ASCII Slicer Filenames', () =
     assert.ok(cleaned.includes('Hallo & willkommen!'));
     assert.ok(cleaned.includes('• Kein Support nötig'));
     assert.ok(cleaned.includes('• PLA 0.2mm'));
+  });
+
+  it('recognizes auto-generated placeholder descriptions vs real user descriptions', () => {
+    assert.equal(isPlaceholderDescription(''), true);
+    assert.equal(isPlaceholderDescription('Batch-Import: test.3mf'), true);
+    assert.equal(isPlaceholderDescription('Automatisch importiert aus: Downloads'), true);
+    assert.equal(isPlaceholderDescription('Baugruppe aus Ordner "Box" mit 3 Teilen'), true);
+    assert.equal(isPlaceholderDescription('Echte eigene Beschreibung'), false);
   });
 
   it('extracts MakerWorld model ID from 80-byte STL header ("MW 1.0 554433")', async () => {

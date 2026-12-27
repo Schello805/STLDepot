@@ -261,7 +261,7 @@ router.get('/:id', (req, res) => {
 });
 
 // POST /api/models - Create a new model project with uploaded files
-router.post('/', upload.array('files', 50), attachSourceFolders, (req, res) => {
+router.post('/', upload.array('files', 50), attachSourceFolders, async (req, res) => {
   try {
     const {
       title,
@@ -538,7 +538,8 @@ router.post('/', upload.array('files', 50), attachSourceFolders, (req, res) => {
       }
     }
 
-    updateProjectGeometry(projectId).catch(() => {});
+    // Await geometry, 3MF color & embedded metadata extraction so description/author/colors are immediately visible
+    await updateProjectGeometry(projectId).catch(() => {});
 
     res.json({ success: true, message: 'Modell erfolgreich gespeichert', projectId });
   } catch (err) {
@@ -548,7 +549,7 @@ router.post('/', upload.array('files', 50), attachSourceFolders, (req, res) => {
 });
 
 // POST /api/models/batch - Bulk upload dozens/hundreds of 3D models at once
-router.post('/batch', upload.array('files', 500), attachSourceFolders, (req, res) => {
+router.post('/batch', upload.array('files', 500), attachSourceFolders, async (req, res) => {
   try {
     const {
       category = 'Allgemein',
@@ -634,7 +635,7 @@ router.post('/batch', upload.array('files', 500), attachSourceFolders, (req, res
         insertProject.run(
           projectId,
           title,
-          `Batch-Import: ${file.originalname}`,
+          '',
           category || 'Allgemein',
           author || 'Michael Schellenberger',
           'CC BY-NC 4.0',
@@ -675,8 +676,15 @@ router.post('/batch', upload.array('files', 500), attachSourceFolders, (req, res
 
     transaction(req.files);
 
-    for (const p of createdProjects) {
-      updateProjectGeometry(p.id).catch(() => {});
+    // Await metadata & geometry extraction for chunks up to 30 files so descriptions appear immediately after batch upload
+    if (createdProjects.length <= 30) {
+      for (const p of createdProjects) {
+        await updateProjectGeometry(p.id).catch(() => {});
+      }
+    } else {
+      for (const p of createdProjects) {
+        updateProjectGeometry(p.id).catch(() => {});
+      }
     }
 
     res.json({
