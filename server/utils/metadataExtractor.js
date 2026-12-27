@@ -199,10 +199,11 @@ export async function extractFileOriginMetadata(filePath) {
         }
       }
 
-      result.title = cleanSingleLine(metaMap.title, 200);
+      result.title = cleanSingleLine(metaMap.title || metaMap.designtitle || metaMap.profiletitle, 200);
       result.author = cleanSingleLine(metaMap.designer || metaMap.profileusername, 120);
       result.license = normalizeLicense(metaMap.license || metaMap.licenseterms || metaMap.copyright);
-      const desc = htmlToCleanText(metaMap.description || '', 3000);
+      const rawDesc = [metaMap.description, metaMap.profiledescription].filter(Boolean).join('\n\n');
+      const desc = htmlToCleanText(rawDesc, 3000);
       if (desc && desc.length >= 3) {
         result.description = desc;
       }
