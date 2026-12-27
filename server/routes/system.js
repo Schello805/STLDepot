@@ -645,4 +645,133 @@ router.post('/recalculate-weights', async (req, res) => {
   }
 });
 
+// POST /api/system/enrich-descriptions - Retroactively fetch MakerWorld & embedded 3MF/STL metadata for existing models
+router.post('/enrich-descriptions', async (req, res) => {
+  try {
+    const {
+      extractFileOriginMetadata,
+      extractFolderCompanionMetadata,
+      extractMakerWorldModelId,
+      fetchMakerWorldDesign
+    } = await import('../utils/metadataExtractor.js');
+
+    const projects = db.prepare('SELECT id, title, author, license, description, source_url FROM projects').all();
+    const insertTag = db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)');
+    const getTag = db.prepare('SELECT id FROM tags WHERE name = ?');
+    const linkTag = db.prepare('INSERT OR IGNORE INTO project_tags (project_id, tag_id) VALUES (?, ?)');
+
+    let updatedCount = 0;
+    let makerworldFetched = 0;
+    let localEnriched = 0;
+    let mwErrors = 0;
+
+    const isGenericDesc = (d) => !d || !d.trim() || /^Importiert von /i.test(d.trim()) || /^Direkt-Import via Web/i.test(d.trim());
+    const isGenericAuthor = (a) => !a || !a.trim() || ['Importiert', 'Unbekannt', 'Web Import', 'Maker', 'Michael Schellenberger'].includes(a.trim());
+
+    for (const proj of projects) {
+      const files = db.prepare('SELECT file_path, file_type FROM project_files WHERE project_id = ?').all(proj.id);
+
+      let foundAuthor = null;
+      let foundLicense = null;
+      let foundDesc = null;
+      let foundSourceUrl = null;
+      let mwId = extractMakerWorldModelId(proj.source_url || '');
+
+      for (const f of files) {
+        if (!f.file_path || !fs.existsSync(f.file_path)) continue;
+        const meta = await extractFileOriginMetadata(f.file_path);
+        if (!foundAuthor && meta.author) foundAuthor = meta.author;
+        if (!foundLicense && meta.license) foundLicense = meta.license;
+        if (!foundDesc && meta.description) foundDesc = meta.description;
+        if (!foundSourceUrl && meta.source_url) foundSourceUrl = meta.source_url;
+        if (!mwId && meta.makerworldModelId) mwId = meta.makerworldModelId;
+      }
+
+      if (files[0]?.file_path && (!foundDesc || !foundLicense || !foundSourceUrl)) {
+        const folderMeta = extractFolderCompanionMetadata(path.dirname(files[0].file_path));
+        if (!foundDesc && folderMeta.description) foundDesc = folderMeta.description;
+        if (!foundLicense && folderMeta.license) foundLicense = folderMeta.license;
+        if (!foundSourceUrl && folderMeta.source_url) foundSourceUrl = folderMeta.source_url;
+        if (!mwId && folderMeta.source_url) mwId = extractMakerWorldModelId(folderMeta.source_url);
+      }
+
+      let foundTags = [];
+      let usedMakerWorld = false;
+
+      // Fetch full description, author, license & tags from MakerWorld if we have an ID and description is missing
+      if (mwId && isGenericDesc(proj.description)) {
+        try {
+          const mw = await fetchMakerWorldDesign(mwId);
+          if (mw.description) foundDesc = mw.description;
+          if (mw.author) foundAuthor = mw.author;
+          if (mw.license) foundLicense = mw.license;
+          if (mw.sourceUrl) foundSourceUrl = mw.sourceUrl;
+          if (Array.isArray(mw.tags)) foundTags = mw.tags;
+          usedMakerWorld = true;
+          makerworldFetched++;
+          // Polite pause between MakerWorld API requests
+          await new Promise(r => setTimeout(r, 450));
+        } catch {
+          mwErrors++;
+        }
+      }
+
+      const updates = [];
+      const params = [];
+
+      if (foundDesc && isGenericDesc(proj.description)) {
+        updates.push('description = ?');
+        params.push(foundDesc);
+      }
+      if (foundAuthor && isGenericAuthor(proj.author)) {
+        updates.push('author = ?');
+        params.push(foundAuthor);
+      }
+      if (foundLicense && (!proj.license || proj.license === 'CC BY-NC 4.0')) {
+        updates.push('license = ?');
+        params.push(foundLicense);
+      }
+      if (foundSourceUrl && (!proj.source_url || !proj.source_url.trim())) {
+        updates.push('source_url = ?');
+        params.push(foundSourceUrl);
+      }
+
+      if (updates.length > 0) {
+        params.push(proj.id);
+        db.prepare(`UPDATE projects SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(...params);
+        updatedCount++;
+        if (!usedMakerWorld) localEnriched++;
+      }
+
+      if (foundTags.length > 0) {
+        for (const t of foundTags) {
+          insertTag.run(t);
+          const row = getTag.get(t);
+          if (row) linkTag.run(proj.id, row.id);
+        }
+      }
+    }
+
+    const parts = [];
+    if (makerworldFetched > 0) parts.push(`${makerworldFetched} von MakerWorld`);
+    if (localEnriched > 0) parts.push(`${localEnriched} aus 3MF/STL-Dateien`);
+    const detail = parts.length > 0 ? ` (${parts.join(', ')})` : '';
+
+    res.json({
+      success: true,
+      checked: projects.length,
+      updated: updatedCount,
+      makerworldFetched,
+      localEnriched,
+      mwErrors,
+      message: updatedCount > 0
+        ? `${updatedCount} von ${projects.length} Modellen aktualisiert${detail}!`
+        : `${projects.length} Modelle geprüft – keine fehlenden MakerWorld-/3MF-Beschreibungen gefunden.`
+    });
+  } catch (err) {
+    console.error('Error enriching descriptions:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 export default router;

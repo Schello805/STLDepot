@@ -1114,6 +1114,7 @@ export default function App() {
             materialSettings={materialSettings}
             onSaveSettings={handleSaveSettings}
             onRecalculateWeights={handleRecalculateWeights}
+            onRefreshModels={() => Promise.all([fetchModels(), fetchMetadata()])}
           />
         )}
         {isBatchRenameOpen && (

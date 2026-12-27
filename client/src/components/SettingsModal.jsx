@@ -17,7 +17,8 @@ import {
   Database,
   Palette,
   Printer,
-  Copy
+  Copy,
+  Globe
 } from 'lucide-react';
 
 const ALL_SLICER_OPTIONS = [
@@ -37,7 +38,8 @@ export default function SettingsModal({
   onClose, 
   materialSettings, 
   onSaveSettings,
-  onRecalculateWeights 
+  onRecalculateWeights,
+  onRefreshModels
 }) {
   const { confirm, alert } = useDialog();
   const [settings, setSettings] = useState({
@@ -57,6 +59,7 @@ export default function SettingsModal({
 
   const [saving, setSaving] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
+  const [enrichingMw, setEnrichingMw] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
   const [newMatName, setNewMatName] = useState('');
   const [newMatDensity, setNewMatDensity] = useState('1.24');
@@ -179,6 +182,27 @@ export default function SettingsModal({
       setStatusMessage({ type: 'error', text: err.message || 'Fehler bei der Neuberechnung' });
     } finally {
       setRecalculating(false);
+    }
+  };
+
+  const handleEnrichDescriptions = async () => {
+    setEnrichingMw(true);
+    setStatusMessage(null);
+    try {
+      const res = await fetch('/api/system/enrich-descriptions', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Abruf fehlgeschlagen');
+      }
+      setStatusMessage({
+        type: 'success',
+        text: data.message || 'Beschreibungen wurden aktualisiert!'
+      });
+      if (onRefreshModels) await onRefreshModels();
+    } catch (err) {
+      setStatusMessage({ type: 'error', text: err.message || 'MakerWorld-Abruf fehlgeschlagen' });
+    } finally {
+      setEnrichingMw(false);
     }
   };
 
@@ -610,6 +634,28 @@ export default function SettingsModal({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* MakerWorld & Embedded Metadata Retroactive Enrichment */}
+          <div className="p-4 rounded-xl bg-slate-850/60 border border-slate-750 space-y-3">
+            <div className="flex items-center gap-2">
+              <Globe className="w-4 h-4 text-emerald-400" />
+              <h4 className="text-sm font-bold text-white">MakerWorld- & 3MF-Beschreibungen nachholen</h4>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Durchsucht alle bereits hochgeladenen Modelle nach eingebetteten MakerWorld-IDs (im STL-Header / 3MF-Code) und 3MF-Metadaten. Fehlende Beschreibungen, Urheber, Lizenzen und Tags werden automatisch nachgeladen – unabhängig vom Dateinamen.
+            </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={enrichingMw}
+                onClick={handleEnrichDescriptions}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold shadow-sm transition active:scale-95 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${enrichingMw ? 'animate-spin' : ''}`} />
+                <span>{enrichingMw ? 'Hole Beschreibungen von MakerWorld…' : 'Beschreibungen für alle Modelle nachholen'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Backup & Restore JSON Section */}

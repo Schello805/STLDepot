@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { extractFileOriginMetadata, extractFolderCompanionMetadata } from './metadataExtractor.js';
+import { extractFileOriginMetadata, extractFolderCompanionMetadata, fetchMakerWorldDesign } from './metadataExtractor.js';
 
 // Load JSZip from client's node_modules if not top-level
 let JSZipModule = null;
@@ -581,7 +581,7 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
     let maxColorCount = 1;
     let has3MF = false;
     let detectedPrimaryColor = null;
-    let extractedMeta = { author: null, license: null, description: null, source_url: null };
+    let extractedMeta = { author: null, license: null, description: null, source_url: null, makerworldModelId: null };
 
     for (const f of files) {
       if (!f.file_path || !fs.existsSync(f.file_path)) continue;
@@ -598,12 +598,13 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       }
 
       // Extract origin metadata (author, license, description, MakerWorld URL) if not yet found
-      if (!extractedMeta.author || !extractedMeta.license || !extractedMeta.description || !extractedMeta.source_url) {
+      if (!extractedMeta.author || !extractedMeta.license || !extractedMeta.description || !extractedMeta.source_url || !extractedMeta.makerworldModelId) {
         const fileMeta = await extractFileOriginMetadata(f.file_path);
         if (!extractedMeta.author && fileMeta.author) extractedMeta.author = fileMeta.author;
         if (!extractedMeta.license && fileMeta.license) extractedMeta.license = fileMeta.license;
         if (!extractedMeta.description && fileMeta.description) extractedMeta.description = fileMeta.description;
         if (!extractedMeta.source_url && fileMeta.source_url) extractedMeta.source_url = fileMeta.source_url;
+        if (!extractedMeta.makerworldModelId && fileMeta.makerworldModelId) extractedMeta.makerworldModelId = fileMeta.makerworldModelId;
       }
 
       if (geo.volumeCm3 > 0 || geo.weightGrams > 0) {
@@ -620,6 +621,19 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       if (!extractedMeta.description && folderMeta.description) extractedMeta.description = folderMeta.description;
       if (!extractedMeta.license && folderMeta.license) extractedMeta.license = folderMeta.license;
       if (!extractedMeta.source_url && folderMeta.source_url) extractedMeta.source_url = folderMeta.source_url;
+    }
+
+    // Auto-fetch MakerWorld description on new imports if a MakerWorld ID was detected and description is missing
+    let mwTags = [];
+    if (extractedMeta.makerworldModelId && (!project.description || project.description.trim() === '') && !extractedMeta.description) {
+      try {
+        const mw = await fetchMakerWorldDesign(extractedMeta.makerworldModelId);
+        if (mw.description) extractedMeta.description = mw.description;
+        if (mw.author && !extractedMeta.author) extractedMeta.author = mw.author;
+        if (mw.license && !extractedMeta.license) extractedMeta.license = mw.license;
+        if (mw.sourceUrl && !extractedMeta.source_url) extractedMeta.source_url = mw.sourceUrl;
+        if (Array.isArray(mw.tags)) mwTags = mw.tags;
+      } catch {}
     }
 
     const updates = [];
@@ -667,6 +681,17 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
     if (updates.length > 0) {
       params.push(projectId);
       db.prepare(`UPDATE projects SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+    }
+
+    if (mwTags.length > 0) {
+      const insertTag = db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)');
+      const getTag = db.prepare('SELECT id FROM tags WHERE name = ?');
+      const linkTag = db.prepare('INSERT OR IGNORE INTO project_tags (project_id, tag_id) VALUES (?, ?)');
+      for (const t of mwTags) {
+        insertTag.run(t);
+        const row = getTag.get(t);
+        if (row) linkTag.run(projectId, row.id);
+      }
     }
   } catch (err) {
     console.warn(`[geometryCalculator] Could not update project ${projectId}:`, err.message);
