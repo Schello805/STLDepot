@@ -1,10 +1,9 @@
 import React from 'react';
-import { Home, PlusCircle, ScanLine, Settings } from 'lucide-react';
+import { Home, PlusCircle, Settings } from 'lucide-react';
 
 export default function BottomNav({ 
   onHome, 
   onUpload, 
-  onScan, 
   onSettings 
 }) {
   return (
@@ -17,10 +16,6 @@ export default function BottomNav({
         <button onClick={onUpload} className="flex flex-col items-center justify-center w-full h-full text-slate-400 hover:text-emerald-400 active:text-emerald-500 transition-colors">
           <PlusCircle className="w-5 h-5 mb-1" />
           <span className="text-[10px] font-medium">Upload</span>
-        </button>
-        <button onClick={onScan} className="flex flex-col items-center justify-center w-full h-full text-slate-400 hover:text-amber-400 active:text-amber-500 transition-colors">
-          <ScanLine className="w-5 h-5 mb-1" />
-          <span className="text-[10px] font-medium">Scanner</span>
         </button>
         <button onClick={onSettings} className="flex flex-col items-center justify-center w-full h-full text-slate-400 hover:text-purple-400 active:text-purple-500 transition-colors">
           <Settings className="w-5 h-5 mb-1" />

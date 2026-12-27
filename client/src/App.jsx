@@ -1115,6 +1115,10 @@ export default function App() {
             onSaveSettings={handleSaveSettings}
             onRecalculateWeights={handleRecalculateWeights}
             onRefreshModels={() => Promise.all([fetchModels(), fetchMetadata()])}
+            onOpenScanner={() => {
+              setIsSettingsOpen(false);
+              setIsScannerOpen(true);
+            }}
           />
         )}
         {isBatchRenameOpen && (

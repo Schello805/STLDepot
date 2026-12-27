@@ -18,7 +18,8 @@ import {
   Palette,
   Printer,
   Copy,
-  Globe
+  Globe,
+  FolderSync
 } from 'lucide-react';
 
 const ALL_SLICER_OPTIONS = [
@@ -39,7 +40,8 @@ export default function SettingsModal({
   materialSettings, 
   onSaveSettings,
   onRecalculateWeights,
-  onRefreshModels
+  onRefreshModels,
+  onOpenScanner
 }) {
   const { confirm, alert } = useDialog();
   const [settings, setSettings] = useState({
@@ -271,17 +273,17 @@ export default function SettingsModal({
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-800 bg-slate-900/60">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 text-emerald-400 shadow-sm">
-              <Coins className="w-6 h-6" />
+              <Settings className="w-6 h-6" />
             </div>
             <div>
               <h2 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
-                Material- & Druckpreise verwalten
+                Setup & Einstellungen
                 <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  Kostenrechner
+                  System
                 </span>
               </h2>
               <p className="text-xs text-slate-400">
-                Passe Kilopreise für Filamente an. Der genaue Druckpreis wird live in der Übersicht und Detailkarte berechnet.
+                Materialpreise, Ordner-Scanner, Slicer, MakerWorld-Infos und Backups zentral verwalten.
               </p>
             </div>
           </div>
@@ -635,6 +637,29 @@ export default function SettingsModal({
               </div>
             )}
           </div>
+
+          {/* Folder Scanner & Auto-Import Section */}
+          {onOpenScanner && (
+            <div className="p-4 rounded-xl bg-slate-850/60 border border-slate-750 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <FolderSync className="w-4 h-4 text-cyan-400" />
+                  <h4 className="text-sm font-bold text-white">Ordner scannen & Auto-Import</h4>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Importiere ganze Verzeichnisse oder scanne deinen Watch-Ordner nach neuen STL- und 3MF-Modellen.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenScanner}
+                className="shrink-0 flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 text-xs font-semibold shadow-sm transition active:scale-95"
+              >
+                <FolderSync className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Ordner scannen öffnen</span>
+              </button>
+            </div>
+          )}
 
           {/* MakerWorld & Embedded Metadata Retroactive Enrichment */}
           <div className="p-4 rounded-xl bg-slate-850/60 border border-slate-750 space-y-3">

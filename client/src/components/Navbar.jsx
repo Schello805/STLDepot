@@ -177,24 +177,14 @@ export default function Navbar({
               </div>
             ) : null}
 
-            {/* Material Pricing & Cost Settings – Hidden on mobile (available via BottomNav) */}
+            {/* Setup & Settings (contains Material Prices, Folder Scanner, Slicers & Backups) */}
             <button
               onClick={onOpenSettings}
-              title="Materialpreise & Druckkosten konfigurieren"
-              className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 text-emerald-300 hover:text-emerald-200 text-xs sm:text-sm font-medium border border-slate-700/60 hover:border-emerald-500/50 transition shadow-sm active:scale-95"
+              title="Setup & Einstellungen (Materialpreise, Ordner-Scanner, Slicer, Backup)"
+              className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 hover:text-white text-xs sm:text-sm font-medium border border-slate-700/60 hover:border-cyan-500/50 transition shadow-sm active:scale-95"
             >
-              <Coins className="w-4 h-4 text-emerald-400" />
-              <span className="hidden lg:inline">Materialpreise</span>
-            </button>
-
-            {/* Folder Scanner Trigger */}
-            <button
-              onClick={onOpenScanner}
-              title="Ordner scannen / automatischer Import"
-              className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 text-sm font-medium border border-slate-700/60 hover:border-slate-600 transition shadow-sm"
-            >
-              <FolderSync className="w-4 h-4 text-cyan-400" />
-              <span>Ordner scannen</span>
+              <Settings className="w-4 h-4 text-cyan-400" />
+              <span className="hidden lg:inline">Setup</span>
             </button>
 
             {/* Upload Button – Icon-only on mobile, full on desktop */}
