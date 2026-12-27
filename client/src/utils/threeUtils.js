@@ -333,11 +333,18 @@ export async function parse3MF(buffer, previewIndex = 0) {
     try {
       const text = await mainModel.async('text');
       const head = text.slice(0, 262144);
-      const metaRegex = /<metadata\s[^>]*?name=["']([^"']+)["'][^>]*>([\s\S]*?)<\/metadata>/gi;
+      const metaRegex = /<metadata\s[^>]*?name=["']([^"']+)["'][^>]*?(?:\/>|>([\s\S]*?)<\/metadata>)/gi;
       let mm;
       while ((mm = metaRegex.exec(head)) !== null) {
         const key = mm[1].toLowerCase().trim();
-        const val = mm[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const rawVal = mm[2] !== undefined ? mm[2] : '';
+        const decoded = rawVal
+          .replace(/&amp;/gi, '&')
+          .replace(/&lt;/gi, '<')
+          .replace(/&gt;/gi, '>')
+          .replace(/&quot;|&#34;/gi, '"')
+          .replace(/&#39;|&apos;/gi, "'");
+        const val = decoded.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6])>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').trim();
         if (val && !embeddedMeta[key]) embeddedMeta[key] = val;
       }
 

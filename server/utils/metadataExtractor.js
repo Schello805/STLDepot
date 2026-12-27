@@ -174,17 +174,19 @@ export async function extractFileOriginMetadata(filePath) {
       const names = Object.keys(zip.files);
 
       // 1. Read <metadata name="..."> from 3D/3dmodel.model (head only for speed)
+      // Properly handle both self-closing <metadata name="..."/> and <metadata name="...">...</metadata>
       const mainModel = names.find(n => /(?:^|\/)3dmodel\.model$/i.test(n)) || names.find(n => n.toLowerCase().endsWith('.model'));
       const metaMap = {};
       if (mainModel) {
         const text = await zip.files[mainModel].async('text');
         const head = text.slice(0, 262144);
-        const metaRegex = /<metadata\s[^>]*?name=["']([^"']+)["'][^>]*>([\s\S]*?)<\/metadata>/gi;
+        const metaRegex = /<metadata\s[^>]*?name=["']([^"']+)["'][^>]*?(?:\/>|>([\s\S]*?)<\/metadata>)/gi;
         let m;
         while ((m = metaRegex.exec(head)) !== null) {
           const key = m[1].toLowerCase().trim();
-          if (!metaMap[key]) {
-            metaMap[key] = m[2];
+          const val = m[2] !== undefined ? m[2] : '';
+          if (val && !metaMap[key]) {
+            metaMap[key] = val;
           }
         }
       }
@@ -202,7 +204,7 @@ export async function extractFileOriginMetadata(filePath) {
       result.title = cleanSingleLine(metaMap.title || metaMap.designtitle || metaMap.profiletitle, 200);
       result.author = cleanSingleLine(metaMap.designer || metaMap.profileusername, 120);
       result.license = normalizeLicense(metaMap.license || metaMap.licenseterms || metaMap.copyright);
-      const rawDesc = [metaMap.description, metaMap.profiledescription].filter(Boolean).join('\n\n');
+      const rawDesc = metaMap.description || metaMap.profiledescription || '';
       const desc = htmlToCleanText(rawDesc, 3000);
       if (desc && desc.length >= 3) {
         result.description = desc;
