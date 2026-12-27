@@ -111,15 +111,15 @@ else
 fi
 
 if [ -f "client/package-lock.json" ]; then
-  npm ci --prefix client --silent
+  NODE_ENV=development npm ci --prefix client --include=dev --silent
 else
-  npm install --prefix client --silent
+  NODE_ENV=development npm install --prefix client --include=dev --silent
 fi
 echo -e "${GREEN}✓ Abhängigkeiten sind auf dem neuesten Stand.${NC}"
 
 # 6. Frontend kompilieren
 echo -e "${CYAN}➜ 3/4: Erzeuge optimierten Produktions-Build des Frontends...${NC}"
-npm run build --prefix client --silent
+NODE_ENV=production npm run build --prefix client --silent
 echo -e "${GREEN}✓ Frontend erfolgreich kompiliert.${NC}"
 
 # 7. Dienst oder Container neu starten

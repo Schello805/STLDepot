@@ -207,11 +207,14 @@ router.post('/update', (req, res) => {
       exitCode: null
     };
 
+    const updateEnv = { ...process.env, NONINTERACTIVE: '1' };
+    delete updateEnv.NODE_ENV; // Ensure devDependencies (vite, oxlint) are installed for client build
+
     const child = spawn('bash', [updateScript], {
       cwd: repoRoot,
       detached: true,
       stdio: ['ignore', logFd, logFd],
-      env: { ...process.env, NONINTERACTIVE: '1' }
+      env: updateEnv
     });
 
     child.on('exit', (code) => {
