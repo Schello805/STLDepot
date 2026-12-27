@@ -7,6 +7,7 @@ import { execFileSync } from 'child_process';
 import { ZipArchive } from 'archiver';
 import { db, MODELS_DIR, THUMBNAILS_DIR } from '../db.js';
 import { updateProjectGeometry } from '../utils/geometryCalculator.js';
+import { toAsciiSlicerFilename } from '../utils/metadataExtractor.js';
 import { fixMulterFilename, formatTitleFromFilename, sanitizeZipFilename, setContentDisposition } from '../utils/stringUtils.js';
 const router = express.Router();
 
@@ -706,6 +707,7 @@ router.put('/:id', (req, res) => {
       description,
       category,
       author,
+      license,
       filament_type,
       filament_color,
       infill_percentage,
@@ -753,6 +755,7 @@ router.put('/:id', (req, res) => {
         description = COALESCE(?, description),
         category = COALESCE(?, category),
         author = COALESCE(?, author),
+        license = COALESCE(?, license),
         thumbnail_url = ?,
         filament_type = COALESCE(?, filament_type),
         filament_color = COALESCE(?, filament_color),
@@ -772,6 +775,7 @@ router.put('/:id', (req, res) => {
       description,
       category,
       author,
+      license,
       thumbnailUrl,
       filament_type,
       filament_color,
@@ -1194,6 +1198,27 @@ router.get('/files/:fileId/raw', (req, res) => {
       res.setHeader('Content-Type', 'image/jpeg');
     }
 
+    res.sendFile(file.file_path);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/models/files/:fileId/slicer/:safeName - ASCII-safe URL for OrcaSlicer / Anycubic Slicer Next / Bambu Studio
+router.get('/files/:fileId/slicer/:safeName', (req, res) => {
+  try {
+    const file = db.prepare('SELECT * FROM project_files WHERE id = ?').get(req.params.fileId);
+    if (!file || !fs.existsSync(file.file_path)) {
+      return res.status(404).json({ success: false, error: 'Datei nicht gefunden' });
+    }
+
+    const asciiName = toAsciiSlicerFilename(file.original_name, file.file_type || 'stl');
+    if (file.file_type === 'stl') {
+      res.setHeader('Content-Type', 'model/stl');
+    } else if (file.file_type === '3mf') {
+      res.setHeader('Content-Type', 'model/3mf');
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"`);
     res.sendFile(file.file_path);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

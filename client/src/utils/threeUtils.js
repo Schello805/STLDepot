@@ -22,12 +22,28 @@ export function parseSTL(buffer) {
     return !str.startsWith('solid');
   })();
 
+  let geom;
   if (isBinary) {
-    return parseBinarySTL(buffer);
+    geom = parseBinarySTL(buffer);
   } else {
     const textDecoder = new TextDecoder();
-    return parseASCIISTL(textDecoder.decode(buffer));
+    geom = parseASCIISTL(textDecoder.decode(buffer));
   }
+
+  // Extract MakerWorld model ID from 80-byte STL header if present ("MW 1.0 <id>")
+  try {
+    const headerBytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 80));
+    const headerStr = new TextDecoder('ascii').decode(headerBytes).split('\n')[0];
+    const mwMatch = headerStr.match(/\bMW\s+\d+\.\d+\s+(\d{4,12})\b/i);
+    if (mwMatch) {
+      geom.userData.metadata = {
+        makerworldModelId: mwMatch[1],
+        source_url: `https://makerworld.com/en/models/${mwMatch[1]}`
+      };
+    }
+  } catch {}
+
+  return geom;
 }
 
 function parseBinarySTL(buffer) {
@@ -309,12 +325,22 @@ export async function parse3MF(buffer, previewIndex = 0) {
     }
   }
 
-  // 3. Map component paths in 3dmodel.model to object & part extruders
+  // 3. Map component paths in 3dmodel.model to object & part extruders + extract embedded metadata
   const mainModel = zip.file('3D/3dmodel.model');
   const compExtruders = {};
+  const embeddedMeta = {};
   if (mainModel) {
     try {
       const text = await mainModel.async('text');
+      const head = text.slice(0, 262144);
+      const metaRegex = /<metadata\s[^>]*?name=["']([^"']+)["'][^>]*>([\s\S]*?)<\/metadata>/gi;
+      let mm;
+      while ((mm = metaRegex.exec(head)) !== null) {
+        const key = mm[1].toLowerCase().trim();
+        const val = mm[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (val && !embeddedMeta[key]) embeddedMeta[key] = val;
+      }
+
       const objMatches = text.matchAll(/<object\s+id=["']([^"']+)["'][^>]*>([\s\S]*?)<\/object>/gi);
       for (const match of objMatches) {
         const rootObjId = match[1];
@@ -633,6 +659,17 @@ export async function parse3MF(buffer, previewIndex = 0) {
   geometry.userData.usedColors = finalUsedColors;
   geometry.userData.primaryColor = finalUsedColors[0] || null;
   geometry.userData.filamentColors = finalUsedColors;
+  const mwIdFromMeta = (embeddedMeta.designmodelid || embeddedMeta.modelid || '').match(/^\d{4,12}$/)?.[0]
+    || (embeddedMeta.description || embeddedMeta.copyright || '').match(/makerworld\.com(?:\.cn)?\/(?:[a-z-]+\/)?models\/(\d{1,12})/i)?.[1]
+    || null;
+  geometry.userData.metadata = {
+    title: embeddedMeta.title || null,
+    author: embeddedMeta.designer || embeddedMeta.profileusername || null,
+    description: embeddedMeta.description || null,
+    license: embeddedMeta.license || embeddedMeta.licenseterms || null,
+    makerworldModelId: mwIdFromMeta,
+    source_url: mwIdFromMeta ? `https://makerworld.com/en/models/${mwIdFromMeta}` : null
+  };
   geometry.userData.previewOptions = selectedTransforms ? previewOptions : [];
   geometry.userData.activePreviewIndex = selectedTransforms ? Math.min(Math.max(previewIndex, 0), previewOptions.length - 1) : 0;
   geometry.computeVertexNormals();

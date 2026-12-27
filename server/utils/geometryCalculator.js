@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { extractFileOriginMetadata, extractFolderCompanionMetadata } from './metadataExtractor.js';
 
 // Load JSZip from client's node_modules if not top-level
 let JSZipModule = null;
@@ -559,7 +560,7 @@ async function calculate3MFGeometry(filePath, density, infillFactor) {
 export async function updateProjectGeometry(projectId, { syncMulticolor = false } = {}) {
   try {
     const { db } = await import('../db.js');
-    const project = db.prepare('SELECT id, filament_type, filament_color, is_multicolor, color_count FROM projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, author, license, description, source_url, filament_type, filament_color, is_multicolor, color_count FROM projects WHERE id = ?').get(projectId);
     if (!project) return;
 
     // Load material settings
@@ -580,6 +581,7 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
     let maxColorCount = 1;
     let has3MF = false;
     let detectedPrimaryColor = null;
+    let extractedMeta = { author: null, license: null, description: null, source_url: null };
 
     for (const f of files) {
       if (!f.file_path || !fs.existsSync(f.file_path)) continue;
@@ -594,12 +596,30 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       if (!detectedPrimaryColor && Array.isArray(geo.detectedColors) && geo.detectedColors.length > 0) {
         detectedPrimaryColor = geo.detectedColors[0];
       }
+
+      // Extract origin metadata (author, license, description, MakerWorld URL) if not yet found
+      if (!extractedMeta.author || !extractedMeta.license || !extractedMeta.description || !extractedMeta.source_url) {
+        const fileMeta = await extractFileOriginMetadata(f.file_path);
+        if (!extractedMeta.author && fileMeta.author) extractedMeta.author = fileMeta.author;
+        if (!extractedMeta.license && fileMeta.license) extractedMeta.license = fileMeta.license;
+        if (!extractedMeta.description && fileMeta.description) extractedMeta.description = fileMeta.description;
+        if (!extractedMeta.source_url && fileMeta.source_url) extractedMeta.source_url = fileMeta.source_url;
+      }
+
       if (geo.volumeCm3 > 0 || geo.weightGrams > 0) {
         totalVolume += geo.volumeCm3;
         totalWeight += geo.weightGrams;
         db.prepare('UPDATE project_files SET volume_cm3 = ?, triangle_count = ? WHERE id = ?')
           .run(geo.volumeCm3, geo.triangles, f.id);
       }
+    }
+
+    // Check companion LICENSE.txt / README.md / Beschreibung.md for scanned folder projects
+    if (files[0]?.file_path && (!extractedMeta.description || !extractedMeta.license || !extractedMeta.source_url)) {
+      const folderMeta = extractFolderCompanionMetadata(path.dirname(files[0].file_path));
+      if (!extractedMeta.description && folderMeta.description) extractedMeta.description = folderMeta.description;
+      if (!extractedMeta.license && folderMeta.license) extractedMeta.license = folderMeta.license;
+      if (!extractedMeta.source_url && folderMeta.source_url) extractedMeta.source_url = folderMeta.source_url;
     }
 
     const updates = [];
@@ -624,6 +644,24 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       } else if (syncMulticolor && !detectedMultiColor && project.is_multicolor) {
         updates.push('is_multicolor = 0');
       }
+    }
+
+    // Fill missing origin metadata without overwriting user-entered values
+    if (extractedMeta.author && (!project.author || project.author.trim() === '' || project.author === 'Importiert' || project.author === 'Unbekannt')) {
+      updates.push('author = ?');
+      params.push(extractedMeta.author);
+    }
+    if (extractedMeta.license && (!project.license || project.license === 'CC BY-NC 4.0')) {
+      updates.push('license = ?');
+      params.push(extractedMeta.license);
+    }
+    if (extractedMeta.description && (!project.description || project.description.trim() === '')) {
+      updates.push('description = ?');
+      params.push(extractedMeta.description);
+    }
+    if (extractedMeta.source_url && (!project.source_url || project.source_url.trim() === '')) {
+      updates.push('source_url = ?');
+      params.push(extractedMeta.source_url);
     }
 
     if (updates.length > 0) {

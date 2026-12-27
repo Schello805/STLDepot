@@ -97,6 +97,8 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   const [nozzleSize, setNozzleSize] = useState(0.4);
   const [supports, setSupports] = useState(false);
   const [sourceUrl, setSourceUrl] = useState('');
+  const [fetchingMw, setFetchingMw] = useState(false);
+  const [mwFeedback, setMwFeedback] = useState(null);
   const [notes, setNotes] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [tags, setTags] = useState([]);
@@ -329,6 +331,14 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
       setPreviewStats(stats);
       setCurrentGeometry(geom);
 
+      // Auto-fill embedded origin metadata (author, description, MakerWorld URL) from 3MF / STL
+      const meta = geom.userData?.metadata;
+      if (meta) {
+        if (meta.author) setAuthor(prev => prev || meta.author);
+        if (meta.description) setDescription(prev => prev || meta.description);
+        if (meta.source_url) setSourceUrl(prev => prev || meta.source_url);
+      }
+
       if (sceneRef.current) {
         sceneRef.current.background = previewBackground(geom, resolvedPreviewColor);
 
@@ -532,6 +542,42 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
 
   const removeTag = (tagToRemove) => {
     setTags(tags.filter(t => t !== tagToRemove));
+  };
+
+  const handleFetchMakerWorld = async () => {
+    const input = sourceUrl.trim();
+    if (!input) {
+      setMwFeedback({ type: 'error', text: 'Bitte MakerWorld-Link oder Modell-ID eingeben.' });
+      return;
+    }
+    setFetchingMw(true);
+    setMwFeedback(null);
+    try {
+      const res = await fetch('/api/models/web-import/makerworld', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: input })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'MakerWorld-Abruf fehlgeschlagen');
+      }
+      const d = json.data;
+      if (d.description) setDescription(d.description);
+      if (d.author) setAuthor(d.author);
+      if (d.sourceUrl) setSourceUrl(d.sourceUrl);
+      if (Array.isArray(d.tags) && d.tags.length > 0) {
+        setTags(prev => Array.from(new Set([...prev, ...d.tags])));
+      }
+      setMwFeedback({
+        type: 'success',
+        text: `Beschreibung & Infos von MakerWorld übernommen (${d.author}${d.tags?.length ? `, +${d.tags.length} Tags` : ''}).`
+      });
+    } catch (err) {
+      setMwFeedback({ type: 'error', text: err.message });
+    } finally {
+      setFetchingMw(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -1219,6 +1265,41 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
                 />
                 <div className="w-10 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
               </label>
+            </div>
+
+            {/* MakerWorld / Source URL with 1-Click Metadata Fetch */}
+            <div className="sm:col-span-2 space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                Quelle / MakerWorld-Link oder ID (optional)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={sourceUrl}
+                  onChange={(e) => setSourceUrl(e.target.value)}
+                  placeholder="https://makerworld.com/de/models/123456"
+                  className="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-cyan-500 min-w-0"
+                />
+                <button
+                  type="button"
+                  onClick={handleFetchMakerWorld}
+                  disabled={fetchingMw || !sourceUrl.trim()}
+                  title="Beschreibung, Urheber & Tags direkt von MakerWorld abrufen"
+                  className="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition disabled:opacity-40"
+                >
+                  {fetchingMw ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+                  <span>Von MakerWorld laden</span>
+                </button>
+              </div>
+              {mwFeedback && (
+                <p className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                  mwFeedback.type === 'success'
+                    ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                    : 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+                }`}>
+                  {mwFeedback.text}
+                </p>
+              )}
             </div>
 
           </div>

@@ -2,7 +2,8 @@ import express from 'express';
 import { db, DATA_DIR, WATCH_DIR, MODELS_DIR } from '../db.js';
 import { scanDirectory } from '../scanner.js';
 import fs from 'fs';
-import { execSync } from 'child_process';
+import path from 'path';
+import { execSync, spawn } from 'child_process';
 
 const router = express.Router();
 
@@ -153,6 +154,99 @@ router.get('/check-update', async (req, res) => {
     updateCache.checkedAt = 0; // invalidate cache
     const updateInfo = await checkGitUpdate();
     res.json({ success: true, update_info: updateInfo, revision: getGitRevision() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Track running self-update state
+let activeUpdateProcess = {
+  running: false,
+  startedAt: null,
+  finishedAt: null,
+  exitCode: null
+};
+
+// POST /api/system/update - Trigger automatic self-update via update.sh (detached so service restart succeeds)
+router.post('/update', (req, res) => {
+  try {
+    if (activeUpdateProcess.running) {
+      return res.json({
+        success: true,
+        alreadyRunning: true,
+        message: 'Update läuft bereits im Hintergrund.'
+      });
+    }
+
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+    const updateScript = path.join(repoRoot, 'update.sh');
+    const hasGit = fs.existsSync(path.join(repoRoot, '.git'));
+
+    if (!hasGit || !fs.existsSync(updateScript)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Automatisches Update über update.sh ist nur bei einer Git-Installation verfügbar (bei Docker bitte "docker compose pull && docker compose up -d" ausführen).'
+      });
+    }
+
+    const logPath = path.join(DATA_DIR, 'update.log');
+    const logFd = fs.openSync(logPath, 'w');
+
+    activeUpdateProcess = {
+      running: true,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      exitCode: null
+    };
+
+    const child = spawn('bash', [updateScript], {
+      cwd: repoRoot,
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      env: { ...process.env, NONINTERACTIVE: '1' }
+    });
+
+    child.on('exit', (code) => {
+      activeUpdateProcess.running = false;
+      activeUpdateProcess.finishedAt = new Date().toISOString();
+      activeUpdateProcess.exitCode = code;
+      try { fs.closeSync(logFd); } catch {}
+    });
+
+    child.on('error', () => {
+      activeUpdateProcess.running = false;
+      activeUpdateProcess.finishedAt = new Date().toISOString();
+      activeUpdateProcess.exitCode = 1;
+      try { fs.closeSync(logFd); } catch {}
+    });
+
+    child.unref();
+
+    res.json({
+      success: true,
+      message: 'Automatisches Update wurde gestartet! Der Server wird nach dem Build neu gestartet.'
+    });
+  } catch (err) {
+    activeUpdateProcess.running = false;
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/system/update-status - Poll live status & tail of update.log
+router.get('/update-status', (req, res) => {
+  try {
+    const logPath = path.join(DATA_DIR, 'update.log');
+    let logTail = '';
+    if (fs.existsSync(logPath)) {
+      const content = fs.readFileSync(logPath, 'utf8');
+      logTail = content.slice(-2000);
+    }
+    res.json({
+      success: true,
+      ...activeUpdateProcess,
+      revision: getGitRevision(),
+      log: logTail
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

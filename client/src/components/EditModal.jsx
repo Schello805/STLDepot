@@ -9,7 +9,10 @@ import {
   Plus,
   Layers,
   Upload,
-  Palette
+  Palette,
+  Globe,
+  RefreshCw,
+  ExternalLink
 } from 'lucide-react';
 import { useDialog } from '../context/DialogContext';
 import FilamentColorPicker from './FilamentColorPicker';
@@ -20,6 +23,7 @@ export default function EditModal({ model, onClose, onUpdated }) {
   const [description, setDescription] = useState(model?.description || '');
   const [category, setCategory] = useState(model?.category || 'Allgemein');
   const [author, setAuthor] = useState(model?.author || '');
+  const [license, setLicense] = useState(model?.license || 'CC BY-NC 4.0');
   const [filamentType, setFilamentType] = useState(model?.filament_type || 'PLA');
   const [filamentColor, setFilamentColor] = useState(model?.filament_color || '#38bdf8');
   const [isMultiColor, setIsMultiColor] = useState(Boolean(model?.is_multicolor));
@@ -35,6 +39,8 @@ export default function EditModal({ model, onClose, onUpdated }) {
   const [newFiles, setNewFiles] = useState([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [fetchingMw, setFetchingMw] = useState(false);
+  const [mwFeedback, setMwFeedback] = useState(null);
   const extraFileInputRef = useRef(null);
 
   // File rename state (must be before early return to satisfy Rules of Hooks)
@@ -157,6 +163,43 @@ export default function EditModal({ model, onClose, onUpdated }) {
     }
   };
 
+  const handleFetchMakerWorld = async () => {
+    const input = sourceUrl.trim();
+    if (!input) {
+      setMwFeedback({ type: 'error', text: 'Bitte zuerst eine MakerWorld-URL oder Modell-ID eingeben.' });
+      return;
+    }
+    setFetchingMw(true);
+    setMwFeedback(null);
+    try {
+      const res = await fetch('/api/models/web-import/makerworld', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: input })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'MakerWorld-Abruf fehlgeschlagen');
+      }
+      const d = json.data;
+      if (d.description) setDescription(d.description);
+      if (d.author) setAuthor(d.author);
+      if (d.license) setLicense(d.license);
+      if (d.sourceUrl) setSourceUrl(d.sourceUrl);
+      if (Array.isArray(d.tags) && d.tags.length > 0) {
+        setTags(prev => Array.from(new Set([...prev, ...d.tags])));
+      }
+      setMwFeedback({
+        type: 'success',
+        text: `Infos von MakerWorld geladen (${d.author}, ${d.license}${d.tags?.length ? `, +${d.tags.length} Tags` : ''}).`
+      });
+    } catch (err) {
+      setMwFeedback({ type: 'error', text: err.message });
+    } finally {
+      setFetchingMw(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -177,6 +220,7 @@ export default function EditModal({ model, onClose, onUpdated }) {
           description: description.trim(),
           category,
           author: author.trim(),
+          license: license.trim(),
           filament_type: filamentType,
           filament_color: filamentColor,
           is_multicolor: isMultiColor ? 1 : 0,
@@ -476,6 +520,56 @@ export default function EditModal({ model, onClose, onUpdated }) {
                 onChange={(e) => setPrintTime(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 focus:outline-none focus:border-cyan-500"
               />
+            </div>
+
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                  Lizenz
+                </label>
+                <input
+                  type="text"
+                  value={license}
+                  onChange={(e) => setLicense(e.target.value)}
+                  placeholder="z.B. CC BY-NC 4.0, CC0 1.0"
+                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                  Quelle / MakerWorld-Link oder ID
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={sourceUrl}
+                    onChange={(e) => setSourceUrl(e.target.value)}
+                    placeholder="https://makerworld.com/de/models/123456"
+                    className="flex-1 px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 focus:outline-none focus:border-cyan-500 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleFetchMakerWorld}
+                    disabled={fetchingMw || !sourceUrl.trim()}
+                    title="Beschreibung, Urheber, Lizenz & Tags direkt von MakerWorld abrufen"
+                    className="shrink-0 flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition disabled:opacity-40"
+                  >
+                    {fetchingMw ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+                    <span className="hidden sm:inline">MakerWorld</span>
+                  </button>
+                </div>
+              </div>
+
+              {mwFeedback && (
+                <div className={`sm:col-span-2 px-3 py-2 rounded-xl text-xs border ${
+                  mwFeedback.type === 'success'
+                    ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                    : 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+                }`}>
+                  {mwFeedback.text}
+                </div>
+              )}
             </div>
 
             <div className="sm:col-span-2">

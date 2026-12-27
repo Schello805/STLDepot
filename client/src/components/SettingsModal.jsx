@@ -15,8 +15,20 @@ import {
   Download,
   Upload,
   Database,
-  Palette
+  Palette,
+  Printer,
+  Copy
 } from 'lucide-react';
+
+const ALL_SLICER_OPTIONS = [
+  { id: 'orca', name: 'OrcaSlicer', icon: '🐋' },
+  { id: 'bambu', name: 'Bambu Studio', icon: '🎋' },
+  { id: 'anycubic', name: 'Anycubic Slicer Next', icon: '🔷' },
+  { id: 'anycubic_photon', name: 'Anycubic Photon', icon: '🧪' },
+  { id: 'prusa', name: 'PrusaSlicer', icon: '🔶' },
+  { id: 'cura', name: 'UltiMaker Cura', icon: '⚙️' }
+];
+const DEFAULT_ENABLED_SLICERS = ['orca', 'bambu', 'anycubic', 'prusa', 'cura'];
 import { useDialog } from '../context/DialogContext';
 import FilamentColorPicker from './FilamentColorPicker';
 
@@ -38,8 +50,10 @@ export default function SettingsModal({
     ],
     infill_factor: 0.35,
     multicolor_waste_percent: 10,
+    enabled_slicers: DEFAULT_ENABLED_SLICERS,
     currency: '€'
   });
+  const [copiedRegCmd, setCopiedRegCmd] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
@@ -58,7 +72,10 @@ export default function SettingsModal({
         ...materialSettings,
         multicolor_waste_percent: typeof materialSettings.multicolor_waste_percent === 'number'
           ? materialSettings.multicolor_waste_percent
-          : 10
+          : 10,
+        enabled_slicers: Array.isArray(materialSettings.enabled_slicers)
+          ? materialSettings.enabled_slicers
+          : DEFAULT_ENABLED_SLICERS
       });
     }
   }, [materialSettings, isOpen]);
@@ -221,9 +238,9 @@ export default function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
       <div 
-        className="relative w-full max-w-3xl max-h-[92vh] flex flex-col rounded-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-700/80 shadow-2xl shadow-black/80 overflow-hidden"
+        className="relative w-full max-w-3xl max-h-[90dvh] flex flex-col rounded-2xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-700/80 shadow-2xl shadow-black/80 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -528,6 +545,71 @@ export default function SettingsModal({
                 );
               })}
             </div>
+          </div>
+
+          {/* Slicer Selection Section */}
+          <div className="p-4 rounded-xl bg-slate-850/60 border border-slate-750 space-y-3">
+            <div className="flex items-center gap-2">
+              <Printer className="w-4 h-4 text-cyan-400" />
+              <h4 className="text-sm font-bold text-white">Slicer-Auswahl (Desktop)</h4>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Wähle aus, welche Slicer beim Klick auf „In Slicer öffnen“ angezeigt werden sollen. Dateinamen mit Umlauten werden automatisch sicher für OrcaSlicer & Anycubic Slicer Next umgeschrieben.
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {ALL_SLICER_OPTIONS.map((s) => {
+                const current = Array.isArray(settings.enabled_slicers) ? settings.enabled_slicers : DEFAULT_ENABLED_SLICERS;
+                const checked = current.includes(s.id);
+                return (
+                  <label
+                    key={s.id}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition select-none ${
+                      checked
+                        ? 'bg-cyan-950/30 border-cyan-500/40 text-slate-100'
+                        : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        const next = checked
+                          ? current.filter(id => id !== s.id)
+                          : [...current, s.id];
+                        setSettings({ ...settings, enabled_slicers: next });
+                      }}
+                      className="accent-cyan-500 rounded"
+                    />
+                    <span>{s.icon}</span>
+                    <span className="font-medium truncate">{s.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+            {(Array.isArray(settings.enabled_slicers) ? settings.enabled_slicers : DEFAULT_ENABLED_SLICERS).includes('anycubic') && (
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 text-[11px] text-slate-400 space-y-1.5">
+                <p>
+                  <strong className="text-slate-200">Hinweis Anycubic Slicer Next (Windows):</strong> Falls der Link nicht startet, einmalig in der Windows-Eingabeaufforderung ausführen:
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 px-2 py-1 rounded bg-slate-950 text-cyan-300 font-mono text-[10px] overflow-x-auto">
+                    reg copy HKCR\acnext HKCU\Software\Classes\anycubicslicer /s /f
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText('reg copy HKCR\\acnext HKCU\\Software\\Classes\\anycubicslicer /s /f');
+                      setCopiedRegCmd(true);
+                      setTimeout(() => setCopiedRegCmd(false), 2000);
+                    }}
+                    className="shrink-0 flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[10px] font-medium transition"
+                  >
+                    {copiedRegCmd ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedRegCmd ? 'Kopiert' : 'Kopieren'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Backup & Restore JSON Section */}

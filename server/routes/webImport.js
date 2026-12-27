@@ -5,8 +5,25 @@ import crypto from 'crypto';
 import { db, MODELS_DIR, THUMBNAILS_DIR } from '../db.js';
 import { validatePublicUrl } from '../utils/urlSecurity.js';
 import { formatTitleFromFilename } from '../utils/stringUtils.js';
+import { extractMakerWorldModelId, fetchMakerWorldDesign } from '../utils/metadataExtractor.js';
 
 const router = express.Router();
+
+// POST /api/models/web-import/makerworld - Fetch public MakerWorld description, author, license & tags
+router.post('/makerworld', async (req, res) => {
+  try {
+    const { url, modelId } = req.body || {};
+    const input = (url || modelId || '').toString().trim();
+    if (!input) {
+      return res.status(400).json({ success: false, error: 'Bitte eine MakerWorld-URL oder Modell-ID angeben.' });
+    }
+    const design = await fetchMakerWorldDesign(input);
+    return res.json({ success: true, data: design });
+  } catch (err) {
+    console.warn('[webImport/makerworld] Fetch failed:', err.message);
+    return res.status(400).json({ success: false, error: err.message || 'MakerWorld-Abruf fehlgeschlagen.' });
+  }
+});
 
 // Helper to extract clean metadata from web pages
 function extractMetadataFromHtml(html, targetUrl) {
@@ -136,19 +153,40 @@ router.post('/', async (req, res) => {
       });
     }
 
-    // Case 2: Platform page (MakerWorld / Printables / Thingiverse / Thangs)
-    const pageResponse = await fetch(trimmedUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+    // Case 2: Platform page (MakerWorld API first, then generic HTML fallback)
+    let meta = null;
+    const mwId = extractMakerWorldModelId(trimmedUrl);
+    if (mwId) {
+      try {
+        const mw = await fetchMakerWorldDesign(mwId);
+        meta = {
+          title: mw.title,
+          description: mw.description,
+          author: mw.author,
+          license: mw.license,
+          image: mw.coverUrl,
+          source: 'MakerWorld',
+          tags: mw.tags
+        };
+      } catch (mwErr) {
+        console.warn('[webImport] MakerWorld API fallback to HTML:', mwErr.message);
       }
-    });
-
-    if (!pageResponse.ok) {
-      throw new Error(`Konnte Seite nicht laden (HTTP ${pageResponse.status})`);
     }
 
-    const html = await pageResponse.text();
-    const meta = extractMetadataFromHtml(html, trimmedUrl);
+    if (!meta) {
+      const pageResponse = await fetch(trimmedUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        }
+      });
+
+      if (!pageResponse.ok) {
+        throw new Error(`Konnte Seite nicht laden (HTTP ${pageResponse.status})`);
+      }
+
+      const html = await pageResponse.text();
+      meta = extractMetadataFromHtml(html, trimmedUrl);
+    }
 
     // Save project metadata to database
     db.prepare(`
@@ -162,13 +200,25 @@ router.post('/', async (req, res) => {
       meta.description || `Importiert von ${meta.source}: ${trimmedUrl}`,
       category,
       meta.author || 'Maker',
-      'CC BY-NC 4.0',
+      meta.license || 'CC BY-NC 4.0',
       'PLA',
       filament_color,
       15,
       0,
       trimmedUrl
     );
+
+    // Attach tags from MakerWorld if present
+    if (Array.isArray(meta.tags) && meta.tags.length > 0) {
+      const insertTag = db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)');
+      const getTag = db.prepare('SELECT id FROM tags WHERE name = ?');
+      const linkTag = db.prepare('INSERT OR IGNORE INTO project_tags (project_id, tag_id) VALUES (?, ?)');
+      for (const t of meta.tags) {
+        insertTag.run(t);
+        const row = getTag.get(t);
+        if (row) linkTag.run(projectId, row.id);
+      }
+    }
 
     // If og:image was found, validate and download safely
     if (meta.image) {

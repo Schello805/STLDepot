@@ -6,25 +6,55 @@ import {
   ExternalLink, 
   Copy, 
   Check, 
-  Sparkles,
-  Layers,
-  ArrowRight
+  ArrowRight,
+  Smartphone
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
-export default function SlicerModal({ model, file, onClose }) {
+/**
+ * Transliterates German umlauts & special chars into an ASCII-safe filename
+ * so OrcaSlicer & Anycubic Slicer Next don't fail with "Import fehlgeschlagen".
+ */
+function toAsciiSlicerFilename(originalName, fallbackExt = 'stl') {
+  if (!originalName || typeof originalName !== 'string') {
+    return `model.${fallbackExt}`;
+  }
+  const extMatch = originalName.match(/\.([a-zA-Z0-9]+)$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : fallbackExt;
+  const base = extMatch ? originalName.slice(0, -extMatch[0].length) : originalName;
+
+  const transliterated = base
+    .replace(/ä/g, 'ae').replace(/Ä/g, 'Ae')
+    .replace(/ö/g, 'oe').replace(/Ö/g, 'Oe')
+    .replace(/ü/g, 'ue').replace(/Ü/g, 'Ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[_.-]+|[_.-]+$/g, '');
+
+  const safeBase = (transliterated || 'model').slice(0, 80);
+  return `${safeBase}.${ext}`;
+}
+
+export default function SlicerModal({ model, file, enabledSlicers, onClose }) {
   const [copied, setCopied] = useState(false);
-  const [opening, setOpening] = useState(false);
   const [openStatus, setOpenStatus] = useState(null);
 
   if (!model) return null;
 
+  const isMobileDevice = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   const targetFile = file || model.files?.find(f => f.file_type === 'stl' || f.file_type === '3mf') || model.files?.[0];
-  
-  const fileDownloadUrl = targetFile ? `${window.location.origin}/api/models/files/${targetFile.id}/raw` : '';
+  const asciiFilename = targetFile ? toAsciiSlicerFilename(targetFile.original_name, targetFile.file_type || 'stl') : 'model.stl';
+
+  // Uses exact current browser origin (including reverse proxy / HTTPS) and ASCII-safe filename path
+  const fileDownloadUrl = targetFile
+    ? `${window.location.origin}/api/models/files/${targetFile.id}/slicer/${encodeURIComponent(asciiFilename)}`
+    : '';
   const zipDownloadUrl = `${window.location.origin}/api/models/${model.id}/download`;
 
-  const slicers = [
+  const allSlicers = [
     {
       id: 'orca',
       name: 'OrcaSlicer',
@@ -75,8 +105,12 @@ export default function SlicerModal({ model, file, onClose }) {
     }
   ];
 
+  const activeIds = Array.isArray(enabledSlicers) && enabledSlicers.length > 0
+    ? enabledSlicers
+    : ['orca', 'bambu', 'anycubic', 'prusa', 'cura'];
+  const slicers = allSlicers.filter(s => activeIds.includes(s.id));
+
   const handleOpenSlicer = async (slicer) => {
-    setOpening(true);
     setOpenStatus(null);
 
     // 1. Try launching the slicer directly on local host via backend API
@@ -94,7 +128,6 @@ export default function SlicerModal({ model, file, onClose }) {
       if (data.success) {
         setOpenStatus({ type: 'success', text: `Erfolgreich in ${slicer.name} geöffnet!` });
         confetti({ particleCount: 35, spread: 60 });
-        setOpening(false);
         return;
       }
     } catch {}
@@ -104,10 +137,8 @@ export default function SlicerModal({ model, file, onClose }) {
       window.location.href = slicer.scheme;
       setOpenStatus({ type: 'info', text: `Slicer-Befehl an ${slicer.name} gesendet.` });
       confetti({ particleCount: 30, spread: 50 });
-    } catch (e) {
+    } catch {
       setOpenStatus({ type: 'error', text: 'Konnte Slicer nicht öffnen. Lade die Datei herunter.' });
-    } finally {
-      setOpening(false);
     }
   };
 
@@ -149,54 +180,70 @@ export default function SlicerModal({ model, file, onClose }) {
             <div className={`flex items-center gap-2 p-3 rounded-xl text-xs font-medium border ${
               openStatus.type === 'success'
                 ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200'
-                : 'bg-cyan-950/70 border-cyan-500/40 text-cyan-200'
+                : openStatus.type === 'error'
+                  ? 'bg-rose-950/70 border-rose-500/40 text-rose-200'
+                  : 'bg-cyan-950/70 border-cyan-500/40 text-cyan-200'
             }`}>
               <Check className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>{openStatus.text}</span>
             </div>
           )}
 
-          <p className="text-xs text-slate-300">
-            Wähle deinen installierten Slicer für eine direkte Übergabe oder lade die Modelldatei herunter:
-          </p>
+          {isMobileDevice ? (
+            <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 flex items-start gap-3 text-xs text-slate-300">
+              <Smartphone className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold text-slate-100">Desktop-Slicer sind nur am PC verfügbar</p>
+                <p className="text-slate-400">
+                  Lade die Datei unten direkt herunter oder kopiere den ASCII-sicheren Download-Link für deinen PC.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="text-xs text-slate-300">
+                Wähle deinen installierten Slicer für eine direkte Übergabe (Slicer-Auswahl in den Einstellungen anpassbar):
+              </p>
 
-          {/* Slicer Cards (3 Columns) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-            {slicers.map((slicer) => (
-              <button
-                key={slicer.name}
-                onClick={() => handleOpenSlicer(slicer)}
-                className="group text-left p-4 rounded-2xl bg-slate-950/60 hover:bg-slate-950 border border-slate-800 hover:border-cyan-500/50 transition-all flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-2xl">{slicer.icon}</span>
-                      <span className="font-bold text-sm text-slate-100 group-hover:text-cyan-400 transition-colors">
-                        {slicer.name}
-                      </span>
+              {/* Slicer Cards (3 Columns) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {slicers.map((slicer) => (
+                  <button
+                    key={slicer.id}
+                    onClick={() => handleOpenSlicer(slicer)}
+                    className="group text-left p-4 rounded-2xl bg-slate-950/60 hover:bg-slate-950 border border-slate-800 hover:border-cyan-500/50 transition-all flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-2xl">{slicer.icon}</span>
+                          <span className="font-bold text-sm text-slate-100 group-hover:text-cyan-400 transition-colors">
+                            {slicer.name}
+                          </span>
+                        </div>
+                        <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-slate-800 text-cyan-300 border border-slate-700">
+                          {slicer.badge}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
+                        {slicer.desc}
+                      </p>
                     </div>
-                    <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-slate-800 text-cyan-300 border border-slate-700">
-                      {slicer.badge}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
-                    {slicer.desc}
-                  </p>
-                </div>
-                
-                <div className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-cyan-400 group-hover:translate-x-1 transition-transform">
-                  <span>Öffnen</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
-              </button>
-            ))}
-          </div>
+                    
+                    <div className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-cyan-400 group-hover:translate-x-1 transition-transform">
+                      <span>Öffnen</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
           {/* Direct File Link & Quick Download Fallback */}
           <div className="p-4 rounded-2xl bg-slate-950/40 border border-slate-800/80 space-y-3">
             <div className="flex items-center justify-between text-xs text-slate-300">
-              <span className="font-medium">Direkter Modell-Downloadlink:</span>
+              <span className="font-medium">Direkter Slicer-Downloadlink (ASCII-sicher):</span>
               <button
                 onClick={handleCopyLink}
                 className="flex items-center gap-1 text-cyan-400 hover:text-cyan-300 transition"

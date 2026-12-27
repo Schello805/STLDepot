@@ -1060,6 +1060,7 @@ export default function App() {
           <SlicerModal
             model={activeSlicerModel}
             file={activeSlicerFile}
+            enabledSlicers={materialSettings?.enabled_slicers}
             onClose={() => {
               setActiveSlicerModel(null);
               setActiveSlicerFile(null);
