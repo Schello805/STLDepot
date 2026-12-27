@@ -140,7 +140,8 @@ export async function extractFileOriginMetadata(filePath) {
     license: null,
     description: null,
     source_url: null,
-    makerworldModelId: null
+    makerworldModelId: null,
+    designModelHash: null
   };
 
   if (!filePath || !fs.existsSync(filePath)) return result;
@@ -210,9 +211,14 @@ export async function extractFileOriginMetadata(filePath) {
         result.description = desc;
       }
 
-      // Check for MakerWorld model ID in metadata fields or description/copyright
+      // Check for MakerWorld model ID (numeric) or MakerWorld DesignModelId hash (e.g. USfcfd361fb44129)
+      const rawDesignModelId = cleanSingleLine(metaMap.designmodelid || metaMap.modelid || metaMap.designid, 40);
+      if (rawDesignModelId && /^[A-Z]{2}[0-9a-f]{10,24}$/i.test(rawDesignModelId)) {
+        result.designModelHash = rawDesignModelId;
+      }
+
       const modelIdCandidate =
-        cleanSingleLine(metaMap.designmodelid || metaMap.modelid || metaMap.designid, 30) ||
+        (rawDesignModelId && /^\d{4,12}$/.test(rawDesignModelId) ? rawDesignModelId : null) ||
         extractMakerWorldModelId(metaMap.description || '') ||
         extractMakerWorldModelId(metaMap.copyright || '') ||
         extractMakerWorldModelId(metaMap.source || '');
@@ -336,4 +342,49 @@ export async function fetchMakerWorldDesign(urlOrId) {
     coverUrl,
     sourceUrl
   };
+}
+
+/**
+ * Resolves a MakerWorld numeric model ID from 3MF metadata (DesignModelId hash like "USfcfd361fb44129" + Title/Designer)
+ * via MakerWorld's public search API. Matches 100% accurately via the hash embedded in hit.cover.
+ */
+export async function searchMakerWorldByMetadata({ designModelHash, title, author }) {
+  const query = (title || '').trim();
+  if (!query || (!designModelHash && !author)) return null;
+
+  try {
+    const searchUrl = `https://makerworld.com/api/v1/search-service/select/design2?keyword=${encodeURIComponent(query)}&limit=10`;
+    const res = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'STLDepot/1.0 (+https://github.com/Schello805/STLDepot)',
+        'Accept': 'application/json'
+      },
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const hits = Array.isArray(data?.hits) ? data.hits : [];
+    if (hits.length === 0) return null;
+
+    // 1. Exact 100% match via DesignModelId hash inside cover URL
+    if (designModelHash) {
+      const needle = designModelHash.toLowerCase();
+      const exact = hits.find(h => typeof h.cover === 'string' && h.cover.toLowerCase().includes(needle));
+      if (exact?.id) return String(exact.id);
+    }
+
+    // 2. Fallback: exact designer match + title match
+    if (author) {
+      const normAuthor = author.toLowerCase().trim();
+      const normTitle = query.toLowerCase().trim();
+      const byAuthor = hits.find(h => {
+        const creator = (h.designCreator?.name || '').toLowerCase().trim();
+        const hitTitle = (h.title || '').toLowerCase().trim();
+        return creator === normAuthor && (hitTitle === normTitle || hitTitle.includes(normTitle) || normTitle.includes(hitTitle));
+      });
+      if (byAuthor?.id) return String(byAuthor.id);
+    }
+  } catch {}
+
+  return null;
 }

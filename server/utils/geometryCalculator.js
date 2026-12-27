@@ -1,6 +1,11 @@
 import fs from 'fs';
 import path from 'path';
-import { extractFileOriginMetadata, extractFolderCompanionMetadata, fetchMakerWorldDesign } from './metadataExtractor.js';
+import {
+  extractFileOriginMetadata,
+  extractFolderCompanionMetadata,
+  fetchMakerWorldDesign,
+  searchMakerWorldByMetadata
+} from './metadataExtractor.js';
 
 // Load JSZip from client's node_modules if not top-level
 let JSZipModule = null;
@@ -581,7 +586,7 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
     let maxColorCount = 1;
     let has3MF = false;
     let detectedPrimaryColor = null;
-    let extractedMeta = { author: null, license: null, description: null, source_url: null, makerworldModelId: null };
+    let extractedMeta = { title: null, author: null, license: null, description: null, source_url: null, makerworldModelId: null, designModelHash: null };
 
     for (const f of files) {
       if (!f.file_path || !fs.existsSync(f.file_path)) continue;
@@ -597,14 +602,16 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
         detectedPrimaryColor = geo.detectedColors[0];
       }
 
-      // Extract origin metadata (author, license, description, MakerWorld URL) if not yet found
-      if (!extractedMeta.author || !extractedMeta.license || !extractedMeta.description || !extractedMeta.source_url || !extractedMeta.makerworldModelId) {
+      // Extract origin metadata (author, license, description, MakerWorld URL / hash) if not yet found
+      if (!extractedMeta.author || !extractedMeta.license || !extractedMeta.description || !extractedMeta.source_url || !extractedMeta.makerworldModelId || !extractedMeta.designModelHash) {
         const fileMeta = await extractFileOriginMetadata(f.file_path);
+        if (!extractedMeta.title && fileMeta.title) extractedMeta.title = fileMeta.title;
         if (!extractedMeta.author && fileMeta.author) extractedMeta.author = fileMeta.author;
         if (!extractedMeta.license && fileMeta.license) extractedMeta.license = fileMeta.license;
         if (!extractedMeta.description && fileMeta.description) extractedMeta.description = fileMeta.description;
         if (!extractedMeta.source_url && fileMeta.source_url) extractedMeta.source_url = fileMeta.source_url;
         if (!extractedMeta.makerworldModelId && fileMeta.makerworldModelId) extractedMeta.makerworldModelId = fileMeta.makerworldModelId;
+        if (!extractedMeta.designModelHash && fileMeta.designModelHash) extractedMeta.designModelHash = fileMeta.designModelHash;
       }
 
       if (geo.volumeCm3 > 0 || geo.weightGrams > 0) {
@@ -623,15 +630,23 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       if (!extractedMeta.source_url && folderMeta.source_url) extractedMeta.source_url = folderMeta.source_url;
     }
 
-    // Auto-fetch MakerWorld description on new imports if a MakerWorld ID was detected and description is missing
+    // Auto-resolve MakerWorld design (description, tags, exact source_url) via numeric ID or DesignModelId hash
     let mwTags = [];
-    if (extractedMeta.makerworldModelId && (!project.description || project.description.trim() === '') && !extractedMeta.description) {
+    let resolvedMwId = extractedMeta.makerworldModelId;
+    if (!resolvedMwId && extractedMeta.designModelHash && extractedMeta.title) {
+      resolvedMwId = await searchMakerWorldByMetadata({
+        designModelHash: extractedMeta.designModelHash,
+        title: extractedMeta.title,
+        author: extractedMeta.author
+      });
+    }
+    if (resolvedMwId && ((!project.description || project.description.trim() === '') || !project.source_url)) {
       try {
-        const mw = await fetchMakerWorldDesign(extractedMeta.makerworldModelId);
-        if (mw.description) extractedMeta.description = mw.description;
+        const mw = await fetchMakerWorldDesign(resolvedMwId);
+        if (mw.description && !extractedMeta.description) extractedMeta.description = mw.description;
         if (mw.author && !extractedMeta.author) extractedMeta.author = mw.author;
         if (mw.license && !extractedMeta.license) extractedMeta.license = mw.license;
-        if (mw.sourceUrl && !extractedMeta.source_url) extractedMeta.source_url = mw.sourceUrl;
+        if (mw.sourceUrl) extractedMeta.source_url = mw.sourceUrl;
         if (Array.isArray(mw.tags)) mwTags = mw.tags;
       } catch {}
     }
@@ -660,8 +675,8 @@ export async function updateProjectGeometry(projectId, { syncMulticolor = false 
       }
     }
 
-    // Fill missing origin metadata without overwriting user-entered values
-    if (extractedMeta.author && (!project.author || project.author.trim() === '' || project.author === 'Importiert' || project.author === 'Unbekannt')) {
+    // Fill missing origin metadata without overwriting custom user-entered values
+    if (extractedMeta.author && (!project.author || project.author.trim() === '' || ['Importiert', 'Unbekannt', 'Web Import', 'Maker', 'Michael Schellenberger'].includes(project.author.trim()))) {
       updates.push('author = ?');
       params.push(extractedMeta.author);
     }

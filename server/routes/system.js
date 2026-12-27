@@ -664,7 +664,8 @@ router.post('/enrich-descriptions', async (req, res) => {
       extractFileOriginMetadata,
       extractFolderCompanionMetadata,
       extractMakerWorldModelId,
-      fetchMakerWorldDesign
+      fetchMakerWorldDesign,
+      searchMakerWorldByMetadata
     } = await import('../utils/metadataExtractor.js');
 
     const projects = db.prepare('SELECT id, title, author, license, description, source_url FROM projects').all();
@@ -683,20 +684,24 @@ router.post('/enrich-descriptions', async (req, res) => {
     for (const proj of projects) {
       const files = db.prepare('SELECT file_path, file_type FROM project_files WHERE project_id = ?').all(proj.id);
 
+      let foundTitle = null;
       let foundAuthor = null;
       let foundLicense = null;
       let foundDesc = null;
       let foundSourceUrl = null;
       let mwId = extractMakerWorldModelId(proj.source_url || '');
+      let designModelHash = null;
 
       for (const f of files) {
         if (!f.file_path || !fs.existsSync(f.file_path)) continue;
         const meta = await extractFileOriginMetadata(f.file_path);
+        if (!foundTitle && meta.title) foundTitle = meta.title;
         if (!foundAuthor && meta.author) foundAuthor = meta.author;
         if (!foundLicense && meta.license) foundLicense = meta.license;
         if (!foundDesc && meta.description) foundDesc = meta.description;
         if (!foundSourceUrl && meta.source_url) foundSourceUrl = meta.source_url;
         if (!mwId && meta.makerworldModelId) mwId = meta.makerworldModelId;
+        if (!designModelHash && meta.designModelHash) designModelHash = meta.designModelHash;
       }
 
       if (files[0]?.file_path && (!foundDesc || !foundLicense || !foundSourceUrl)) {
@@ -710,19 +715,28 @@ router.post('/enrich-descriptions', async (req, res) => {
       let foundTags = [];
       let usedMakerWorld = false;
 
-      // Fetch full description, author, license & tags from MakerWorld if we have an ID and description is missing
-      if (mwId && isGenericDesc(proj.description)) {
+      // Resolve numeric MakerWorld ID via DesignModelId hash if not directly available
+      if (!mwId && designModelHash && foundTitle && (isGenericDesc(proj.description) || !proj.source_url)) {
+        mwId = await searchMakerWorldByMetadata({
+          designModelHash,
+          title: foundTitle,
+          author: foundAuthor
+        });
+      }
+
+      // Fetch full description, author, license, link & tags from MakerWorld
+      if (mwId && (isGenericDesc(proj.description) || !proj.source_url)) {
         try {
           const mw = await fetchMakerWorldDesign(mwId);
-          if (mw.description) foundDesc = mw.description;
-          if (mw.author) foundAuthor = mw.author;
-          if (mw.license) foundLicense = mw.license;
+          if (mw.description && !foundDesc) foundDesc = mw.description;
+          if (mw.author && !foundAuthor) foundAuthor = mw.author;
+          if (mw.license && !foundLicense) foundLicense = mw.license;
           if (mw.sourceUrl) foundSourceUrl = mw.sourceUrl;
           if (Array.isArray(mw.tags)) foundTags = mw.tags;
           usedMakerWorld = true;
           makerworldFetched++;
           // Polite pause between MakerWorld API requests
-          await new Promise(r => setTimeout(r, 450));
+          await new Promise(r => setTimeout(r, 350));
         } catch {
           mwErrors++;
         }
