@@ -110,9 +110,10 @@ export default function ThreeCanvas({
     scene.add(measureGroup);
     measureGroupRef.current = measureGroup;
 
-    // Camera
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 2000);
-    camera.position.set(100, 90, 120);
+    // Camera (Z-up to match STL/3MF coordinate system and Z-up spherical orbit controls)
+    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 4000);
+    camera.up.set(0, 0, 1);
+    camera.position.set(100, -100, 90);
     camera.lookAt(targetLookAtRef.current);
     cameraRef.current = camera;
 
@@ -285,7 +286,8 @@ export default function ThreeCanvas({
         
         targetLookAtRef.current.set(0, 0, size.z / 2);
         if (cameraRef.current) {
-          cameraRef.current.position.set(dist * 0.9, dist * 0.8, dist * 1.1);
+          cameraRef.current.up.set(0, 0, 1);
+          cameraRef.current.position.set(dist * 0.9, -dist * 0.9, dist * 0.8);
           cameraRef.current.lookAt(targetLookAtRef.current);
         }
 
@@ -446,9 +448,10 @@ export default function ThreeCanvas({
 
     const center = targetLookAtRef.current;
 
+    cameraRef.current.up.set(0, 0, 1);
     switch (view) {
       case 'top':
-        cameraRef.current.position.set(0, 0, dist * 1.5);
+        cameraRef.current.position.set(0, -0.01, dist * 1.5);
         break;
       case 'front':
         cameraRef.current.position.set(0, -dist * 1.5, center.z);
@@ -458,7 +461,7 @@ export default function ThreeCanvas({
         break;
       case 'iso':
       default:
-        cameraRef.current.position.set(dist * 0.9, dist * 0.8, dist * 1.1);
+        cameraRef.current.position.set(dist * 0.9, -dist * 0.9, dist * 0.8);
         break;
     }
     cameraRef.current.lookAt(center);
@@ -523,7 +526,8 @@ export default function ThreeCanvas({
     e.preventDefault();
     const zoomFactor = e.deltaY > 0 ? 1.08 : 0.92;
     const offset = cameraRef.current.position.clone().sub(targetLookAtRef.current);
-    offset.multiplyScalar(zoomFactor);
+    const nextLength = Math.max(8, Math.min(2500, offset.length() * zoomFactor));
+    offset.setLength(nextLength);
     cameraRef.current.position.copy(targetLookAtRef.current).add(offset);
   };
 

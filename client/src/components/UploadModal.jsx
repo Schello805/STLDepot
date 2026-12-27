@@ -201,8 +201,9 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     scene.background = new THREE.Color(0x1e293b);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 2000);
-    camera.position.set(90, 80, 110);
+    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 4000);
+    camera.up.set(0, 0, 1);
+    camera.position.set(90, -90, 80);
     camera.lookAt(targetLookAtRef.current);
     cameraRef.current = camera;
 
