@@ -54,14 +54,14 @@ fi
 echo -e "${BOLD}🚀 Starte Update für:${NC} ${CYAN}${TARGET_DIR}${NC}\n"
 cd "$TARGET_DIR"
 
-# 2. Prüfen auf lokale ungesicherte Änderungen
+# 2. Prüfen auf lokale ungesicherte Änderungen an getrackten Dateien
 # Automatisch generierte Build-/Lock-Dateien vor dem Check sauber zurücksetzen
 git checkout -- server/version.json package-lock.json client/package-lock.json 2>/dev/null || true
 
-if [ -n "$(git status --porcelain)" ]; then
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   if [ "${NONINTERACTIVE:-0}" = "1" ]; then
     echo -e "${YELLOW}⚠️ Lokale Änderungen gefunden – sichere sie automatisch per git stash...${NC}"
-    git stash push -u -m "stldepot-auto-update-$(date +%Y%m%d-%H%M%S)" >/dev/null 2>&1 || true
+    git stash push -m "stldepot-auto-update-$(date +%Y%m%d-%H%M%S)" >/dev/null 2>&1 || true
   else
     echo -e "${RED}❌ Lokale Änderungen in ${TARGET_DIR} gefunden!${NC}"
     echo -e "${YELLOW}Um Datenverlust zu vermeiden, wird das Update abgebrochen.${NC}"
