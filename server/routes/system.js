@@ -192,6 +192,14 @@ router.post('/update', (req, res) => {
     const logPath = path.join(DATA_DIR, 'update.log');
     const logFd = fs.openSync(logPath, 'w');
 
+    // Reset auto-generated files before running update.sh so git pull never blocks on them
+    try {
+      execSync('git checkout -- server/version.json package-lock.json client/package-lock.json', {
+        cwd: repoRoot,
+        stdio: 'ignore'
+      });
+    } catch {}
+
     activeUpdateProcess = {
       running: true,
       startedAt: new Date().toISOString(),
@@ -239,7 +247,8 @@ router.get('/update-status', (req, res) => {
     let logTail = '';
     if (fs.existsSync(logPath)) {
       const content = fs.readFileSync(logPath, 'utf8');
-      logTail = content.slice(-2000);
+      // Strip ANSI color escape codes for clean browser display
+      logTail = content.replace(/\x1b\[[0-9;]*m/g, '').slice(-2000);
     }
     res.json({
       success: true,

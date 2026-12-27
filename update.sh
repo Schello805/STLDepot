@@ -55,12 +55,20 @@ echo -e "${BOLD}🚀 Starte Update für:${NC} ${CYAN}${TARGET_DIR}${NC}\n"
 cd "$TARGET_DIR"
 
 # 2. Prüfen auf lokale ungesicherte Änderungen
+# Automatisch generierte Build-/Lock-Dateien vor dem Check sauber zurücksetzen
+git checkout -- server/version.json package-lock.json client/package-lock.json 2>/dev/null || true
+
 if [ -n "$(git status --porcelain)" ]; then
-  echo -e "${RED}❌ Lokale Änderungen in ${TARGET_DIR} gefunden!${NC}"
-  echo -e "${YELLOW}Um Datenverlust zu vermeiden, wird das Update abgebrochen.${NC}"
-  echo -e "Prüfe deine Änderungen mit: ${BOLD}git status${NC}"
-  echo -e "Oder sichere sie mit:      ${BOLD}git stash${NC}\n"
-  exit 1
+  if [ "${NONINTERACTIVE:-0}" = "1" ]; then
+    echo -e "${YELLOW}⚠️ Lokale Änderungen gefunden – sichere sie automatisch per git stash...${NC}"
+    git stash push -u -m "stldepot-auto-update-$(date +%Y%m%d-%H%M%S)" >/dev/null 2>&1 || true
+  else
+    echo -e "${RED}❌ Lokale Änderungen in ${TARGET_DIR} gefunden!${NC}"
+    echo -e "${YELLOW}Um Datenverlust zu vermeiden, wird das Update abgebrochen.${NC}"
+    echo -e "Prüfe deine Änderungen mit: ${BOLD}git status${NC}"
+    echo -e "Oder sichere sie mit:      ${BOLD}git stash${NC}\n"
+    exit 1
+  fi
 fi
 
 # 3. Vorherige Version ermitteln
