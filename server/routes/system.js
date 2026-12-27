@@ -664,9 +664,17 @@ router.post('/enrich-descriptions', async (req, res) => {
       extractFileOriginMetadata,
       extractFolderCompanionMetadata,
       extractMakerWorldModelId,
-      fetchMakerWorldDesign,
+      extractPrintablesModelId,
+      extractThingiverseModelId,
+      fetchExternalModelMetadata,
       searchMakerWorldByMetadata
     } = await import('../utils/metadataExtractor.js');
+
+    let thingiverseToken = '';
+    try {
+      const sRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('material_settings');
+      if (sRow?.value) thingiverseToken = (JSON.parse(sRow.value).thingiverse_token || '').trim();
+    } catch {}
 
     const projects = db.prepare('SELECT id, title, author, license, description, source_url FROM projects').all();
     const insertTag = db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)');
@@ -724,18 +732,28 @@ router.post('/enrich-descriptions', async (req, res) => {
         });
       }
 
-      // Fetch full description, author, license, link & tags from MakerWorld
-      if (mwId && (isGenericDesc(proj.description) || !proj.source_url)) {
+      // Determine any external URL (Printables / Thingiverse / MakerWorld) to enrich from
+      const candidateExternalUrl =
+        (extractPrintablesModelId(proj.source_url || '') || extractThingiverseModelId(proj.source_url || ''))
+          ? proj.source_url
+          : (extractPrintablesModelId(foundSourceUrl || '') || extractThingiverseModelId(foundSourceUrl || ''))
+            ? foundSourceUrl
+            : mwId
+              ? `https://makerworld.com/en/models/${mwId}`
+              : null;
+
+      // Fetch full description, author, license, link & tags from Printables / Thingiverse / MakerWorld
+      if (candidateExternalUrl && (isGenericDesc(proj.description) || !proj.source_url)) {
         try {
-          const mw = await fetchMakerWorldDesign(mwId);
-          if (mw.description && !foundDesc) foundDesc = mw.description;
-          if (mw.author && !foundAuthor) foundAuthor = mw.author;
-          if (mw.license && !foundLicense) foundLicense = mw.license;
-          if (mw.sourceUrl) foundSourceUrl = mw.sourceUrl;
-          if (Array.isArray(mw.tags)) foundTags = mw.tags;
+          const ext = await fetchExternalModelMetadata(candidateExternalUrl, { thingiverseToken });
+          if (ext.description && !foundDesc) foundDesc = ext.description;
+          if (ext.author && !foundAuthor) foundAuthor = ext.author;
+          if (ext.license && !foundLicense) foundLicense = ext.license;
+          if (ext.sourceUrl) foundSourceUrl = ext.sourceUrl;
+          if (Array.isArray(ext.tags)) foundTags = ext.tags;
           usedMakerWorld = true;
           makerworldFetched++;
-          // Polite pause between MakerWorld API requests
+          // Polite pause between external API requests
           await new Promise(r => setTimeout(r, 350));
         } catch {
           mwErrors++;
@@ -779,7 +797,7 @@ router.post('/enrich-descriptions', async (req, res) => {
     }
 
     const parts = [];
-    if (makerworldFetched > 0) parts.push(`${makerworldFetched} von MakerWorld`);
+    if (makerworldFetched > 0) parts.push(`${makerworldFetched} online (Printables/MakerWorld/Thingiverse)`);
     if (localEnriched > 0) parts.push(`${localEnriched} aus 3MF/STL-Dateien`);
     const detail = parts.length > 0 ? ` (${parts.join(', ')})` : '';
 

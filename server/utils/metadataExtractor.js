@@ -254,8 +254,8 @@ export function extractFolderCompanionMetadata(folderPath) {
     const entries = fs.readdirSync(folderPath);
     const lowerMap = new Map(entries.map(e => [e.toLowerCase(), e]));
 
-    // Description from README.md / Beschreibung.md / description.md
-    for (const candidate of ['beschreibung.md', 'readme.md', 'description.md', 'info.txt']) {
+    // Description from README.md / README.txt (Thingiverse) / Beschreibung.md / description.md
+    for (const candidate of ['beschreibung.md', 'readme.md', 'readme.txt', 'description.md', 'info.txt']) {
       const real = lowerMap.get(candidate);
       if (real) {
         const full = path.join(folderPath, real);
@@ -342,6 +342,169 @@ export async function fetchMakerWorldDesign(urlOrId) {
     coverUrl,
     sourceUrl
   };
+}
+
+/**
+ * Extracts a Printables model ID from a URL (e.g. https://www.printables.com/model/3161-3d-benchy).
+ */
+export function extractPrintablesModelId(input) {
+  if (!input || typeof input !== 'string') return null;
+  const m = input.trim().match(/printables\.com\/(?:[a-z-]+\/)?model\/(\d{1,12})/i);
+  return m ? m[1] : null;
+}
+
+/**
+ * Extracts a Thingiverse thing ID from a URL (e.g. https://www.thingiverse.com/thing:1278865).
+ */
+export function extractThingiverseModelId(input) {
+  if (!input || typeof input !== 'string') return null;
+  const m = input.trim().match(/(?:thingiverse\.com\/thing:|thing:)(\d{1,12})/i);
+  return m ? m[1] : null;
+}
+
+/**
+ * Fetches public model metadata & full description from Printables' public GraphQL API
+ * (no login/API key required).
+ */
+export async function fetchPrintablesDesign(urlOrId) {
+  const modelId = extractPrintablesModelId(urlOrId) || (/^\d{1,12}$/.test(String(urlOrId || '').trim()) ? String(urlOrId).trim() : null);
+  if (!modelId) {
+    throw new Error('Keine gültige Printables-URL erkannt (z. B. https://www.printables.com/model/3161).');
+  }
+
+  const query = `query GetPrint($id: ID!) {
+    print(id: $id) {
+      id
+      name
+      summary
+      description
+      user { publicUsername }
+      license { name }
+      tags { name }
+    }
+  }`;
+
+  const response = await fetch('https://api.printables.com/graphql/', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': 'STLDepot/1.0 (+https://github.com/Schello805/STLDepot)'
+    },
+    body: JSON.stringify({ query, variables: { id: modelId } }),
+    signal: AbortSignal.timeout(15000)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Printables-Abruf fehlgeschlagen (HTTP ${response.status}).`);
+  }
+
+  const json = await response.json();
+  const print = json?.data?.print;
+  if (!print) {
+    throw new Error(`Printables-Modell #${modelId} wurde nicht gefunden.`);
+  }
+
+  const title = cleanSingleLine(print.name || `Printables #${modelId}`, 200);
+  const fullDesc = htmlToCleanText(print.description || '', 4000);
+  const shortSummary = htmlToCleanText(print.summary || '', 1000);
+  const description = fullDesc || shortSummary || '';
+  const author = cleanSingleLine(print.user?.publicUsername || '', 120) || 'Printables';
+  const license = normalizeLicense(print.license?.name) || 'CC BY-NC 4.0';
+  const tags = Array.isArray(print.tags)
+    ? print.tags.map(t => t?.name?.trim()).filter(Boolean).slice(0, 15)
+    : [];
+  const sourceUrl = `https://www.printables.com/model/${modelId}`;
+
+  return {
+    platform: 'Printables',
+    modelId,
+    title,
+    description,
+    author,
+    license,
+    tags,
+    coverUrl: '',
+    sourceUrl
+  };
+}
+
+/**
+ * Fetches model metadata & description from the official Thingiverse REST API.
+ * Requires a free Thingiverse App Token (passed via settings or THINGIVERSE_TOKEN env var).
+ */
+export async function fetchThingiverseDesign(urlOrId, apiToken = '') {
+  const modelId = extractThingiverseModelId(urlOrId) || (/^\d{1,12}$/.test(String(urlOrId || '').trim()) ? String(urlOrId).trim() : null);
+  if (!modelId) {
+    throw new Error('Keine gültige Thingiverse-URL erkannt (z. B. https://www.thingiverse.com/thing:1278865).');
+  }
+
+  const token = (apiToken || process.env.THINGIVERSE_TOKEN || '').trim();
+  if (!token) {
+    throw new Error('Thingiverse blockiert direkte Abfragen ohne offiziellen API-Token. Hinterlege im Setup einen kostenlosen Thingiverse App-Token (thingiverse.com/apps).');
+  }
+
+  const response = await fetch(`https://api.thingiverse.com/things/${modelId}`, {
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'User-Agent': 'STLDepot/1.0 (+https://github.com/Schello805/STLDepot)',
+      'Accept': 'application/json'
+    },
+    signal: AbortSignal.timeout(15000)
+  });
+
+  if (response.status === 401 || response.status === 403) {
+    throw new Error('Thingiverse API-Token ungültig oder abgelehnt. Bitte Token im Setup prüfen.');
+  }
+  if (response.status === 404) {
+    throw new Error(`Thingiverse-Modell #${modelId} wurde nicht gefunden.`);
+  }
+  if (!response.ok) {
+    throw new Error(`Thingiverse-Abruf fehlgeschlagen (HTTP ${response.status}).`);
+  }
+
+  const data = await response.json();
+  const title = cleanSingleLine(data.name || `Thingiverse #${modelId}`, 200);
+  const description = htmlToCleanText(data.description || data.details || '', 4000);
+  const author = cleanSingleLine(data.creator?.name || data.creator?.public_url || '', 120) || 'Thingiverse';
+  const license = normalizeLicense(data.license) || 'CC BY-NC 4.0';
+  const tags = Array.isArray(data.tags)
+    ? data.tags.map(t => (typeof t === 'string' ? t : t?.name)?.trim()).filter(Boolean).slice(0, 15)
+    : [];
+  const coverUrl = data.thumbnail || '';
+  const sourceUrl = data.public_url || `https://www.thingiverse.com/thing:${modelId}`;
+
+  return {
+    platform: 'Thingiverse',
+    modelId,
+    title,
+    description,
+    author,
+    license,
+    tags,
+    coverUrl,
+    sourceUrl
+  };
+}
+
+/**
+ * Unified metadata fetcher for Printables, MakerWorld, and Thingiverse URLs.
+ */
+export async function fetchExternalModelMetadata(urlOrId, { thingiverseToken = '' } = {}) {
+  const input = (urlOrId || '').toString().trim();
+  if (!input) {
+    throw new Error('Bitte eine URL von Printables, MakerWorld oder Thingiverse angeben.');
+  }
+  if (extractPrintablesModelId(input)) {
+    return await fetchPrintablesDesign(input);
+  }
+  if (extractThingiverseModelId(input)) {
+    return await fetchThingiverseDesign(input, thingiverseToken);
+  }
+  if (extractMakerWorldModelId(input)) {
+    const mw = await fetchMakerWorldDesign(input);
+    return { platform: 'MakerWorld', ...mw };
+  }
+  throw new Error('URL nicht erkannt. Unterstützt werden Printables, MakerWorld und Thingiverse Links.');
 }
 
 /**

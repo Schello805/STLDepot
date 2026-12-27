@@ -5,23 +5,59 @@ import crypto from 'crypto';
 import { db, MODELS_DIR, THUMBNAILS_DIR } from '../db.js';
 import { validatePublicUrl } from '../utils/urlSecurity.js';
 import { formatTitleFromFilename } from '../utils/stringUtils.js';
-import { extractMakerWorldModelId, fetchMakerWorldDesign } from '../utils/metadataExtractor.js';
+import {
+  extractMakerWorldModelId,
+  extractPrintablesModelId,
+  extractThingiverseModelId,
+  fetchExternalModelMetadata
+} from '../utils/metadataExtractor.js';
 
 const router = express.Router();
 
-// POST /api/models/web-import/makerworld - Fetch public MakerWorld description, author, license & tags
+function getThingiverseTokenFromDb() {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('material_settings');
+    if (row?.value) {
+      const parsed = JSON.parse(row.value);
+      return (parsed.thingiverse_token || '').trim();
+    }
+  } catch {}
+  return '';
+}
+
+// POST /api/models/web-import/fetch-metadata - Unified metadata fetch for Printables, MakerWorld & Thingiverse
+router.post('/fetch-metadata', async (req, res) => {
+  try {
+    const { url, modelId } = req.body || {};
+    const input = (url || modelId || '').toString().trim();
+    if (!input) {
+      return res.status(400).json({ success: false, error: 'Bitte eine Printables-, MakerWorld- oder Thingiverse-URL angeben.' });
+    }
+    const design = await fetchExternalModelMetadata(input, {
+      thingiverseToken: getThingiverseTokenFromDb()
+    });
+    return res.json({ success: true, data: design });
+  } catch (err) {
+    console.warn('[webImport/fetch-metadata] Fetch failed:', err.message);
+    return res.status(400).json({ success: false, error: err.message || 'Metadaten-Abruf fehlgeschlagen.' });
+  }
+});
+
+// POST /api/models/web-import/makerworld - Legacy alias forwarding to unified metadata fetcher
 router.post('/makerworld', async (req, res) => {
   try {
     const { url, modelId } = req.body || {};
     const input = (url || modelId || '').toString().trim();
     if (!input) {
-      return res.status(400).json({ success: false, error: 'Bitte eine MakerWorld-URL oder Modell-ID angeben.' });
+      return res.status(400).json({ success: false, error: 'Bitte eine URL oder Modell-ID angeben.' });
     }
-    const design = await fetchMakerWorldDesign(input);
+    const design = await fetchExternalModelMetadata(input, {
+      thingiverseToken: getThingiverseTokenFromDb()
+    });
     return res.json({ success: true, data: design });
   } catch (err) {
     console.warn('[webImport/makerworld] Fetch failed:', err.message);
-    return res.status(400).json({ success: false, error: err.message || 'MakerWorld-Abruf fehlgeschlagen.' });
+    return res.status(400).json({ success: false, error: err.message || 'Abruf fehlgeschlagen.' });
   }
 });
 
@@ -153,23 +189,24 @@ router.post('/', async (req, res) => {
       });
     }
 
-    // Case 2: Platform page (MakerWorld API first, then generic HTML fallback)
+    // Case 2: Platform page (Printables GraphQL / MakerWorld / Thingiverse API first, then generic HTML fallback)
     let meta = null;
-    const mwId = extractMakerWorldModelId(trimmedUrl);
-    if (mwId) {
+    if (extractPrintablesModelId(trimmedUrl) || extractMakerWorldModelId(trimmedUrl) || extractThingiverseModelId(trimmedUrl)) {
       try {
-        const mw = await fetchMakerWorldDesign(mwId);
+        const extMeta = await fetchExternalModelMetadata(trimmedUrl, {
+          thingiverseToken: getThingiverseTokenFromDb()
+        });
         meta = {
-          title: mw.title,
-          description: mw.description,
-          author: mw.author,
-          license: mw.license,
-          image: mw.coverUrl,
-          source: 'MakerWorld',
-          tags: mw.tags
+          title: extMeta.title,
+          description: extMeta.description,
+          author: extMeta.author,
+          license: extMeta.license,
+          image: extMeta.coverUrl,
+          source: extMeta.platform,
+          tags: extMeta.tags
         };
-      } catch (mwErr) {
-        console.warn('[webImport] MakerWorld API fallback to HTML:', mwErr.message);
+      } catch (apiErr) {
+        console.warn('[webImport] Platform API fallback to HTML:', apiErr.message);
       }
     }
 

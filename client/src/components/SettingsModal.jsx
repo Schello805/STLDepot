@@ -55,6 +55,7 @@ export default function SettingsModal({
     infill_factor: 0.35,
     multicolor_waste_percent: 10,
     enabled_slicers: DEFAULT_ENABLED_SLICERS,
+    thingiverse_token: '',
     currency: '€'
   });
   const [copiedRegCmd, setCopiedRegCmd] = useState(false);
@@ -80,7 +81,8 @@ export default function SettingsModal({
           : 10,
         enabled_slicers: Array.isArray(materialSettings.enabled_slicers)
           ? materialSettings.enabled_slicers
-          : DEFAULT_ENABLED_SLICERS
+          : DEFAULT_ENABLED_SLICERS,
+        thingiverse_token: materialSettings.thingiverse_token || ''
       });
     }
   }, [materialSettings, isOpen]);
@@ -661,15 +663,27 @@ export default function SettingsModal({
             </div>
           )}
 
-          {/* MakerWorld & Embedded Metadata Retroactive Enrichment */}
+          {/* MakerWorld, Printables & Thingiverse Metadata Enrichment */}
           <div className="p-4 rounded-xl bg-slate-850/60 border border-slate-750 space-y-3">
             <div className="flex items-center gap-2">
               <Globe className="w-4 h-4 text-emerald-400" />
-              <h4 className="text-sm font-bold text-white">MakerWorld- & 3MF-Beschreibungen nachholen</h4>
+              <h4 className="text-sm font-bold text-white">Beschreibungen nachholen (MakerWorld, Printables & Thingiverse)</h4>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Durchsucht alle bereits hochgeladenen Modelle nach eingebetteten MakerWorld-IDs (im STL-Header / 3MF-Code) und 3MF-Metadaten. Fehlende Beschreibungen, Urheber, Lizenzen und Tags werden automatisch nachgeladen – unabhängig vom Dateinamen.
+              Liest eingebettete 3MF-/STL-Metadaten aus und lädt fehlende Beschreibungen, Urheber, Lizenzen und Tags automatisch von Printables, MakerWorld und Thingiverse nach – unabhängig vom Dateinamen.
             </p>
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold text-slate-300">
+                Thingiverse API-Token (optional, kostenlos unter thingiverse.com/apps)
+              </label>
+              <input
+                type="password"
+                value={settings.thingiverse_token || ''}
+                onChange={(e) => setSettings({ ...settings, thingiverse_token: e.target.value })}
+                placeholder="Nur für Thingiverse-Links erforderlich (Printables & 3MF funktionieren ohne Token)"
+                className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
             <div className="pt-1">
               <button
                 type="button"
@@ -678,7 +692,7 @@ export default function SettingsModal({
                 className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold shadow-sm transition active:scale-95 disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${enrichingMw ? 'animate-spin' : ''}`} />
-                <span>{enrichingMw ? 'Hole Beschreibungen von MakerWorld…' : 'Beschreibungen für alle Modelle nachholen'}</span>
+                <span>{enrichingMw ? 'Hole Beschreibungen…' : 'Beschreibungen für alle Modelle nachholen'}</span>
               </button>
             </div>
           </div>

@@ -9,6 +9,8 @@ import {
   normalizeLicense,
   toAsciiSlicerFilename,
   extractMakerWorldModelId,
+  extractPrintablesModelId,
+  extractThingiverseModelId,
   extractFileOriginMetadata
 } from '../server/utils/metadataExtractor.js';
 
@@ -24,6 +26,10 @@ describe('metadataExtractor - Origin, MakerWorld & ASCII Slicer Filenames', () =
     assert.equal(extractMakerWorldModelId('https://makerworld.com/en/models/987654321#profileId-12'), '987654321');
     assert.equal(extractMakerWorldModelId('654321'), '654321');
     assert.equal(extractMakerWorldModelId('https://printables.com/model/12345'), null);
+    assert.equal(extractPrintablesModelId('https://www.printables.com/model/3161-3d-benchy'), '3161');
+    assert.equal(extractPrintablesModelId('https://www.printables.com/de/model/98765'), '98765');
+    assert.equal(extractThingiverseModelId('https://www.thingiverse.com/thing:1278865'), '1278865');
+    assert.equal(extractThingiverseModelId('thing:4242'), '4242');
   });
 
   it('normalizes Creative Commons & standard licenses cleanly', () => {
