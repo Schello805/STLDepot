@@ -47,7 +47,7 @@ const UploadModal = safeLazy(() => import('./components/UploadModal'));
 const EditModal = safeLazy(() => import('./components/EditModal'));
 const SlicerModal = safeLazy(() => import('./components/SlicerModal'));
 const ScanModal = safeLazy(() => import('./components/ScanModal'));
-const SettingsModal = safeLazy(() => import('./components/SettingsModal'));
+const SettingsPage = safeLazy(() => import('./components/SettingsPage'));
 const BatchRenameModal = safeLazy(() => import('./components/BatchRenameModal'));
 
 
@@ -738,6 +738,7 @@ export default function App() {
   );
 
   const handleGoHome = useCallback(() => {
+    setIsSettingsOpen(false);
     setSearchQuery('');
     setSelectedCategory('Alle');
     setSelectedTag('');
@@ -815,7 +816,24 @@ export default function App() {
         modelsCount={models.length}
       />
 
-      {/* Main Container - 92% Width for Modern Widescreen */}
+      {/* Main Container - Dedicated Settings Page OR Model Catalog */}
+      {isSettingsOpen ? (
+        <Suspense fallback={
+          <div className="flex-1 flex items-center justify-center py-24">
+            <div className="w-10 h-10 border-4 border-cyan-500/20 border-t-cyan-500 rounded-full animate-spin" />
+          </div>
+        }>
+          <SettingsPage
+            materialSettings={materialSettings}
+            systemInfo={systemInfo}
+            onClose={() => setIsSettingsOpen(false)}
+            onSaveSettings={handleSaveSettings}
+            onRecalculateWeights={handleRecalculateWeights}
+            onRefreshModels={() => Promise.all([fetchModels(), fetchMetadata()])}
+            onOpenScanner={() => setIsScannerOpen(true)}
+          />
+        </Suspense>
+      ) : (
       <main className="flex-1 w-[92%] max-w-[2400px] mx-auto px-2 sm:px-4 lg:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
         
         {/* Hero Banner with Quick Stats */}
@@ -951,6 +969,7 @@ export default function App() {
         )}
 
       </main>
+      )}
 
       {/* FLOATING BATCH ACTIONS TOOLBAR (WHEN MODELS ARE SELECTED) */}
       {selectionMode && selectedIds.length > 0 && (
@@ -1052,7 +1071,10 @@ export default function App() {
             onToggleFavorite={handleToggleFavorite}
             onModelUpdated={() => Promise.all([fetchModels(), fetchMetadata(), fetchSystemInfo()])}
             materialSettings={materialSettings}
-            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenSettings={() => {
+              setActiveViewerModel(null);
+              setIsSettingsOpen(true);
+            }}
           />
         )}
 
@@ -1106,21 +1128,6 @@ export default function App() {
           />
         )}
 
-        {/* Material Pricing & Cost Settings Modal */}
-        {isSettingsOpen && (
-          <SettingsModal
-            isOpen={isSettingsOpen}
-            onClose={() => setIsSettingsOpen(false)}
-            materialSettings={materialSettings}
-            onSaveSettings={handleSaveSettings}
-            onRecalculateWeights={handleRecalculateWeights}
-            onRefreshModels={() => Promise.all([fetchModels(), fetchMetadata()])}
-            onOpenScanner={() => {
-              setIsSettingsOpen(false);
-              setIsScannerOpen(true);
-            }}
-          />
-        )}
         {isBatchRenameOpen && (
           <BatchRenameModal
             models={selectedModels}
