@@ -58,6 +58,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   const [customTitle, setTitle] = useState(null);
   const title = customTitle ?? (files.length ? importTitle(files[0].name, rules) : '');
   const [selected, select] = useState(null);
+  const [previewSelection, setPreviewSelection] = useState(null);
   const [expanded, expand] = useState(false);
   const rotateRef = useRef(false);
   const [storageError, setStorageError] = useState(false);
@@ -187,6 +188,13 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
   const previewFile = models[index];
   const shown = previewFile || files[0];
   const hasPreview = Boolean(previewFile);
+  const selection = previewSelection?.file === previewFile ? previewSelection : null;
+  const options = selection?.options ?? [];
+  const previewIndex = selection?.index ?? 0;
+  const isPlate = options[0]?.type === 'plate';
+  const choosePreview = next => setPreviewSelection({
+    file: previewFile, options, index: (next + options.length) % options.length
+  });
   useEffect(() => { rotateRef.current = autoRotate; }, [autoRotate]);
 
   // Initialize Three.js interactive canvas in modal
@@ -283,7 +291,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     const controller = new AbortController();
     setCurrentGeometry(null);
     setPreviewStats(null);
-    load3DFileIntoCanvas(previewFile, controller.signal);
+    load3DFileIntoCanvas(previewFile, previewIndex, controller.signal);
     return () => {
       controller.abort();
       const mesh = meshRef.current;
@@ -294,10 +302,10 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
         meshRef.current = null;
       }
     };
-  }, [previewFile, activeSourceTab, uploadMode]);
+  }, [previewFile, previewIndex, activeSourceTab, uploadMode]);
 
   // Load geometry into Three.js canvas
-  const load3DFileIntoCanvas = async (file, signal) => {
+  const load3DFileIntoCanvas = async (file, optionIndex, signal) => {
     setIsParsing3D(true);
     setError(null);
     try {
@@ -306,21 +314,29 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
       let geom;
       let resolvedPreviewColor = filamentColor;
       if (file.name.toLowerCase().endsWith('.3mf')) {
-        geom = await parse3MF(buffer);
+        geom = await parse3MF(buffer, optionIndex);
         if (signal.aborted) { geom.dispose(); return; }
+        setPreviewSelection({
+          file,
+          options: geom.userData.previewOptions ?? [],
+          index: geom.userData.activePreviewIndex ?? 0
+        });
         const count = geom.userData?.colorCount || 1;
         const usedCols = geom.userData?.usedColors || [];
         const isMulti = Boolean(geom.userData?.isMultiColor);
         setDetectedColorCount(count);
         setDetectedColors(usedCols);
         setIs3MFAnalyzed(true);
-        if (uploadMode !== 'batch') setIsMultiColor(isMulti);
+        // Browsing plates should not overwrite manually edited import settings.
+        const initialize = uploadMode !== 'batch' && !selection;
+        if (initialize) setIsMultiColor(isMulti);
         if (!isMulti && geom.userData?.primaryColor) {
           resolvedPreviewColor = geom.userData.primaryColor;
-          if (uploadMode !== 'batch') setFilamentColor(geom.userData.primaryColor);
+          if (initialize) setFilamentColor(geom.userData.primaryColor);
         }
       } else {
         geom = parseSTL(buffer);
+        setPreviewSelection(null);
         setDetectedColorCount(1);
         setDetectedColors([]);
         setIs3MFAnalyzed(false);
@@ -334,7 +350,7 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
 
       // Auto-fill embedded origin metadata (author, description, MakerWorld URL) from 3MF / STL
       const meta = geom.userData?.metadata;
-      if (meta) {
+      if (meta && !selection) {
         if (meta.author) setAuthor(prev => prev || meta.author);
         if (meta.description) setDescription(prev => prev || meta.description);
         if (meta.source_url) setSourceUrl(prev => prev || meta.source_url);
@@ -701,6 +717,27 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
             {models.map((file, i) => <option key={i} value={i}>{i + 1} / {models.length} · {file.name}</option>)}
           </select>
           <button type="button" aria-label="Nächstes Modell" className="p-2 rounded-lg bg-slate-800" onClick={() => select(models[(index + 1) % models.length])}><ChevronRight size={16} /></button>
+        </div>
+      )}
+      {options.length > 1 && (
+        <div className="flex items-center gap-2 text-xs">
+          <button type="button" aria-label={isPlate ? 'Vorherige Platte' : 'Vorheriges Objekt'}
+            className="rounded-lg bg-slate-800 p-2 hover:text-cyan-300" onClick={() => choosePreview(previewIndex - 1)}>
+            <ChevronLeft size={16} />
+          </button>
+          <select aria-label={isPlate ? 'Druckplatte auswählen' : 'Objekt auswählen'}
+            className="min-w-0 flex-1 rounded-lg border border-cyan-800 bg-slate-950 p-2 text-cyan-200"
+            value={previewIndex} onChange={event => choosePreview(Number(event.target.value))}>
+            {options.map((option, i) => (
+              <option key={i} value={i}>{isPlate ? 'Platte' : 'Objekt'} {i + 1} von {options.length}
+                {option.name && option.name !== (isPlate ? 'Platte ' : 'Objekt ') + (i + 1) ? ' · ' + option.name : ''}
+              </option>
+            ))}
+          </select>
+          <button type="button" aria-label={isPlate ? 'Nächste Platte' : 'Nächstes Objekt'}
+            className="rounded-lg bg-slate-800 p-2 hover:text-cyan-300" onClick={() => choosePreview(previewIndex + 1)}>
+            <ChevronRight size={16} />
+          </button>
         </div>
       )}
     <div className={`relative ${expanded ? 'flex-1 min-h-0' : 'h-[clamp(16rem,44dvh,30rem)]'} rounded-2xl bg-slate-950 border border-cyan-500/30 overflow-hidden shadow-2xl flex flex-col group select-none touch-none`}>
