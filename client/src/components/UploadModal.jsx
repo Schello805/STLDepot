@@ -27,13 +27,13 @@ import {
 } from 'lucide-react';
 import { 
   fitPreview, previewBackground, parseSTL,
-  parse3MF, 
   centerAndAlignGeometry, 
   analyzeGeometry, 
   generateThumbnailSnapshot 
 } from '../utils/threeUtils';
 import { importTitle, readImportRules, RULE_KEY } from '../utils/formatUtils';
 import { appendUploadFiles, readDroppedFiles } from '../utils/dropFiles';
+import { createPlateCache } from '../utils/plateCache';
 import confetti from 'canvas-confetti';
 import FilamentColorPicker from './FilamentColorPicker';
 
@@ -286,6 +286,17 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     };
   }, [hasPreview, activeSourceTab]);
 
+  const plateCache = useRef(null);
+  useEffect(() => {
+    if (!previewFile?.name.toLowerCase().endsWith('.3mf') || activeSourceTab !== 'file') return;
+    const cache = createPlateCache(() => previewFile.arrayBuffer());
+    plateCache.current = cache;
+    return () => {
+      cache.dispose();
+      plateCache.current = null;
+    };
+  }, [previewFile, activeSourceTab]);
+
   useEffect(() => {
     if (!previewFile || !sceneRef.current) return;
     const controller = new AbortController();
@@ -309,12 +320,10 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
     setIsParsing3D(true);
     setError(null);
     try {
-      const buffer = await file.arrayBuffer();
-      if (signal.aborted) return;
       let geom;
       let resolvedPreviewColor = filamentColor;
       if (file.name.toLowerCase().endsWith('.3mf')) {
-        geom = await parse3MF(buffer, optionIndex);
+        geom = await plateCache.current.get(optionIndex);
         if (signal.aborted) { geom.dispose(); return; }
         setPreviewSelection({
           file,
@@ -335,6 +344,8 @@ export default function UploadModal({ onClose, onUploadSuccess, initialFiles = [
           if (initialize) setFilamentColor(geom.userData.primaryColor);
         }
       } else {
+        const buffer = await file.arrayBuffer();
+        if (signal.aborted) return;
         geom = parseSTL(buffer);
         setPreviewSelection(null);
         setDetectedColorCount(1);

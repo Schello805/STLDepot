@@ -225,6 +225,11 @@ export async function extract3MFThumbnail(buffer) {
  * Parses 3MF XML model package from buffer using JSZip with multi-object, Bambu/OrcaSlicer color & 3MF material support
  */
 export async function parse3MF(buffer, previewIndex = 0) {
+  const buildPlate = await prepare3MF(buffer);
+  return buildPlate(previewIndex);
+}
+
+export async function prepare3MF(buffer, XmlParser = DOMParser) {
   const zip = await JSZip.loadAsync(buffer);
 
   // 1. Extract filament palette from Bambu / OrcaSlicer / PrusaSlicer config (lookup table only)
@@ -379,13 +384,14 @@ export async function parse3MF(buffer, previewIndex = 0) {
   const modelDocuments = new Map();
   for (const modelFile of modelFiles) {
     const text = await modelFile.async('text');
-    const xmlDoc = new DOMParser().parseFromString(text, 'text/xml');
-    modelDocuments.set(modelFile.name.replace(/^\//, ''), { text, xmlDoc });
+    const xmlDoc = new XmlParser().parseFromString(text, 'text/xml');
+    const objects = Array.from(xmlDoc.getElementsByTagNameNS('*', 'object'));
+    modelDocuments.set(modelFile.name.replace(/^\//, ''), { xmlDoc, objects });
   }
 
   let previewOptions = [];
   if (modelSettingsText) {
-    const settingsDoc = new DOMParser().parseFromString(modelSettingsText, 'text/xml');
+    const settingsDoc = new XmlParser().parseFromString(modelSettingsText, 'text/xml');
     const plateNodes = Array.from(settingsDoc.getElementsByTagName('*'))
       .filter(element => element.localName.toLowerCase() === 'plate');
     const plates = plateNodes.map((plate, index) => {
@@ -411,6 +417,18 @@ export async function parse3MF(buffer, previewIndex = 0) {
     }
   }
 
+  const context = {
+    modelFiles, modelDocuments, previewOptions, compExtruders, partExtruders,
+    objectExtruders, filamentColours, sliceInfoColors, sliceInfoColorCount, embeddedMeta
+  };
+  return previewIndex => buildPlate(context, previewIndex);
+}
+
+async function buildPlate(context, previewIndex) {
+  const {
+    modelFiles, modelDocuments, previewOptions, compExtruders, partExtruders,
+    objectExtruders, filamentColours, sliceInfoColors, sliceInfoColorCount, embeddedMeta
+  } = context;
   let selectedTransforms = null;
   if (previewOptions.length > 1) {
     const mainModelPath = modelFiles.find(file => /(?:^|\/)3dmodel\.model$/i.test(file.name))?.name.replace(/^\//, '');
@@ -425,8 +443,7 @@ export async function parse3MF(buffer, previewIndex = 0) {
       const model = modelDocuments.get(modelPath);
       if (!model) return;
 
-      const object = Array.from(model.xmlDoc.getElementsByTagName('*'))
-        .find(element => element.localName.toLowerCase() === 'object' && element.getAttribute('id') === objectId);
+      const object = model.objects.find(element => element.getAttribute('id') === objectId);
       if (!object) return;
 
       const nextPathStack = new Set(pathStack).add(key);
@@ -461,7 +478,6 @@ export async function parse3MF(buffer, previewIndex = 0) {
     }
 
     if (transformsByObject.size > 0) selectedTransforms = transformsByObject;
-    else previewOptions = [];
   }
 
   const positions = [];
@@ -482,7 +498,8 @@ export async function parse3MF(buffer, previewIndex = 0) {
 
   for (const modelFile of modelFiles) {
     const relName = modelFile.name.replace(/^\//, '');
-    const { xmlDoc } = modelDocuments.get(relName);
+    const { xmlDoc, objects } = modelDocuments.get(relName);
+    if (selectedTransforms && !objects.some(obj => selectedTransforms.has(relName + '#' + obj.getAttribute('id')))) continue;
 
     // Parse Standard 3MF Color Groups & Base Materials
     const colorGroups = {};
@@ -500,8 +517,7 @@ export async function parse3MF(buffer, previewIndex = 0) {
       if (id && list.length > 0) colorGroups[id] = list;
     }
 
-    const objectEls = Array.from(xmlDoc.getElementsByTagName('*')).filter(el => el.localName.toLowerCase() === 'object');
-    const objectsToProcess = objectEls.length > 0 ? objectEls : [xmlDoc.documentElement];
+    const objectsToProcess = objects.length > 0 ? objects : [xmlDoc.documentElement];
 
     for (const objEl of objectsToProcess) {
       const objId = objEl.getAttribute('id') || '1';

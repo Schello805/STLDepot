@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { parseSTL, parse3MF, centerAndAlignGeometry, analyzeGeometry } from '../utils/threeUtils';
+import { parseSTL, centerAndAlignGeometry, analyzeGeometry } from '../utils/threeUtils';
+import { createPlateCache } from '../utils/plateCache';
 import { 
   RotateCw, 
   Box, 
@@ -210,6 +211,21 @@ export default function ThreeCanvas({
     };
   }, [onCanvasReady]);
 
+  const plateCache = useRef(null);
+  useEffect(() => {
+    if (!fileUrl || fileType.toLowerCase() !== '3mf') return;
+    const cache = createPlateCache(async signal => {
+      const response = await fetch(fileUrl, { signal });
+      if (!response.ok) throw new Error(`Datei konnte nicht geladen werden (${response.statusText})`);
+      return response.arrayBuffer();
+    });
+    plateCache.current = cache;
+    return () => {
+      cache.dispose();
+      plateCache.current = null;
+    };
+  }, [fileUrl, fileType]);
+
   // Load Model File
   useEffect(() => {
     if (!fileUrl || !sceneRef.current) return;
@@ -220,16 +236,13 @@ export default function ThreeCanvas({
 
     const loadModel = async () => {
       try {
-        const response = await fetch(fileUrl);
-        if (!response.ok) throw new Error(`Datei konnte nicht geladen werden (${response.statusText})`);
-        const arrayBuffer = await response.arrayBuffer();
-
         let geometry;
-        const ext = fileType.toLowerCase();
-        if (ext === '3mf') {
-          geometry = await parse3MF(arrayBuffer, previewIndex);
+        if (plateCache.current) {
+          geometry = await plateCache.current.get(previewIndex);
         } else {
-          geometry = parseSTL(arrayBuffer);
+          const response = await fetch(fileUrl);
+          if (!response.ok) throw new Error(`Datei konnte nicht geladen werden (${response.statusText})`);
+          geometry = parseSTL(await response.arrayBuffer());
         }
 
         if (!isMounted) return;

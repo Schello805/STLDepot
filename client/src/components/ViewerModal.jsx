@@ -276,7 +276,7 @@ export default function ViewerModal({
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-0 overflow-y-auto">
           
           {/* Left / Center 3D Viewport & Part Selector */}
-          <div className="lg:col-span-8 p-3 sm:p-6 flex flex-col gap-3 sm:gap-4 bg-slate-950/30 border-r border-slate-800/80">
+          <div className="lg:col-span-8 min-w-0 lg:overflow-y-auto p-3 sm:p-6 flex flex-col gap-3 sm:gap-4 bg-slate-950/30 border-r border-slate-800/80">
             
             {/* Multi-part tabs if more than 1 3D model */}
             {modelFiles.length > 1 && (
@@ -385,21 +385,20 @@ export default function ViewerModal({
               )}
             </div>
 
-          </div>
-
-          {/* Right Sidebar: Details, Specs, Print Settings, Notes */}
-          <div className="lg:col-span-4 p-5 sm:p-6 space-y-6 overflow-y-auto bg-slate-900">
-            
             {/* Description */}
-            <div>
+            <div className="shrink-0">
               <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
                 Beschreibung
               </h3>
-              <p className="text-sm text-slate-300 leading-relaxed bg-slate-950/40 p-3.5 rounded-2xl border border-slate-800/80">
+              <p className="whitespace-pre-line [overflow-wrap:anywhere] text-sm text-slate-300 leading-relaxed bg-slate-950/40 p-3.5 rounded-2xl border border-slate-800/80">
                 {model.description || 'Keine Beschreibung vorhanden.'}
               </p>
             </div>
 
+          </div>
+
+          {/* Right Sidebar: Details, Specs, Print Settings, Notes */}
+          <div className="lg:col-span-4 p-5 sm:p-6 space-y-6 overflow-y-auto bg-slate-900">
             {/* Material & Print Cost Card */}
             <div className="p-4 rounded-2xl bg-gradient-to-tr from-emerald-950/60 via-slate-900 to-slate-950 border border-emerald-500/40 shadow-lg shadow-emerald-950/20 space-y-2.5">
               <div className="flex items-center justify-between">
