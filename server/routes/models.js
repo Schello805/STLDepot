@@ -3,6 +3,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { searchPatterns } from '../utils/searchTerms.js';
 import { execFileSync } from 'child_process';
 import { ZipArchive } from 'archiver';
 import { db, MODELS_DIR, THUMBNAILS_DIR } from '../db.js';
@@ -67,12 +68,18 @@ router.get('/', (req, res) => {
     `;
     const params = [];
 
-    if (search) {
-      query += ` AND (p.title LIKE ? OR p.description LIKE ? OR p.notes LIKE ? OR t.name LIKE ?
-        OR EXISTS (SELECT 1 FROM project_files f WHERE f.project_id = p.id
-          AND (f.source_folder LIKE ? OR f.original_name LIKE ?)))`;
-      const s = `%${search}%`;
-      params.push(s, s, s, s, s, s);
+    if (typeof search === 'string' && search.trim()) {
+      for (const patterns of searchPatterns(search)) {
+        const fields = ['p.title', 'p.description', 'p.notes'];
+        const clauses = [];
+        for (const pattern of patterns) {
+          clauses.push(...fields.map(field => field + " LIKE ? ESCAPE '\\'"),
+            "EXISTS (SELECT 1 FROM project_tags st JOIN tags tg ON tg.id = st.tag_id WHERE st.project_id = p.id AND tg.name LIKE ? ESCAPE '\\')",
+            "EXISTS (SELECT 1 FROM project_files sf WHERE sf.project_id = p.id AND (sf.source_folder LIKE ? ESCAPE '\\' OR sf.original_name LIKE ? ESCAPE '\\'))");
+          params.push(...Array(6).fill(pattern));
+        }
+        query += ' AND (' + clauses.join(' OR ') + ')';
+      }
     }
 
     if (category && category !== 'Alle') {
